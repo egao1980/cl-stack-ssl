@@ -37,12 +37,20 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          choco install openssl --no-progress -y
-          for d in "/c/Program Files/OpenSSL-Win64/bin" "/c/Program Files/OpenSSL/bin"; do
-            if [ -d "$d" ]; then
+          # The runner image ships OpenSSL 3 in Program Files; choco is the
+          # fallback (its package download returned 404 on 2026-12-02).
+          dirs=("/c/Program Files/OpenSSL/bin" "/c/Program Files/OpenSSL-Win64/bin")
+          have() { for d in "${dirs[@]}"; do [ -f "$d/libssl-3-x64.dll" ] && return 0; done; return 1; }
+          have || choco install openssl --no-progress -y
+          for d in "${dirs[@]}"; do
+            if [ -f "$d/libssl-3-x64.dll" ]; then
+              echo "OpenSSL: $d"
               cygpath -w "$d" >> "$GITHUB_PATH"
+              exit 0
             fi
           done
+          echo "no OpenSSL 3 DLLs found" >&2
+          exit 1
 
       - uses: egao1980/cl-repository/.github/actions/setup-lisp@main
         with:

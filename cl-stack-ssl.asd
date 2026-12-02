@@ -1,5 +1,5 @@
 (defsystem "cl-stack-ssl"
-  :version "3.5.9.4"
+  :version "3.5.9.5"
   :description "OpenSSL native overlays for cl-stack; depends on stock cl+ssl"
   :author "egao1980"
   :license "MIT"
@@ -10,6 +10,7 @@
   :components ((:file "package")
                (:file "system-certs")
                (:file "image")
+               (:file "ssl-io")
                (:file "setup"))
   :in-order-to ((test-op (test-op "cl-stack-ssl/tests")))
   :properties
@@ -41,12 +42,13 @@
   :components ((:file "paths")))
 
 (defsystem "cl-stack-ssl/tests"
-  :depends-on ("cl-stack-ssl" "rove" "usocket")
+  :depends-on ("cl-stack-ssl" "rove" "usocket" "bordeaux-threads")
   :pathname "tests"
   :serial t
   :components ((:file "package")
                (:file "system-certs-test")
-               (:file "image-test"))
+               (:file "image-test")
+               (:file "ssl-io-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))

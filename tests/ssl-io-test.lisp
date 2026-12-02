@@ -1,0 +1,141 @@
+(in-package #:cl-stack-ssl/tests)
+
+;;; SSL I/O surface (src/ssl-io.lisp, io-protocol#14) on a real loopback TLS
+;;; connection: a cl+ssl server stream in a thread, a cl+ssl client stream
+;;; here, driven through the exported functions on its SSL*.
+
+(defun %cert (name)
+  (namestring (asdf:system-relative-pathname
+               "cl-stack-ssl" (format nil "tests/certs/~a" name))))
+
+(defun %bytes (string)
+  (map '(simple-array (unsigned-byte 8) (*)) #'char-code string))
+
+(defun %string (octets &optional (end (length octets)))
+  (map 'string #'code-char (subseq octets 0 end)))
+
+;;; cl+ssl makes the descriptor non-blocking, so a call may answer WANT_READ /
+;;; WANT_WRITE: retry it after a short sleep, as a caller would after waiting
+;;; for the descriptor.
+
+(defun %retrying (ssl fn &optional (seconds 10))
+  "Call FN until SSL's answer is not a want. → FN's return and the error
+keyword (NIL on success), and whether a want was seen."
+  (loop with end = (+ (get-internal-real-time)
+                      (* seconds internal-time-units-per-second))
+        with wanted = nil
+        for ret = (funcall fn)
+        for err = (unless (plusp ret) (ssl-error-name (ssl-get-error ssl ret)))
+        do (if (and (member err '(:want-read :want-write))
+                    (< (get-internal-real-time) end))
+               (progn (setf wanted t) (sleep 0.01))
+               (return (values ret err wanted)))))
+
+(defun %call-with-tls-pair (server-fn client-fn)
+  "SERVER-FN gets the server's cl+ssl stream in a thread; CLIENT-FN the client's
+here. → CLIENT-FN's value and SERVER-FN's (or the condition it signalled)."
+  (let* ((listener (usocket:socket-listen "127.0.0.1" 0 :reuse-address t
+                                                        :element-type '(unsigned-byte 8)))
+         (port (usocket:get-local-port listener))
+         (server-result nil)
+         (server
+           (bt2:make-thread
+            (lambda ()
+              (setf server-result
+                    (handler-case
+                        (let ((conn (usocket:socket-accept listener)))
+                          (unwind-protect
+                               (let ((tls (cl+ssl:make-ssl-server-stream
+                                           (usocket:socket-stream conn)
+                                           :certificate (%cert "server.crt")
+                                           :key (%cert "server.key"))))
+                                 (unwind-protect (funcall server-fn tls)
+                                   (ignore-errors (close tls))))
+                            (ignore-errors (usocket:socket-close conn))))
+                      (error (e) e))))
+            :name "cl-stack-ssl test server")))
+    (unwind-protect
+         (let* ((conn (usocket:socket-connect "127.0.0.1" port
+                                              :element-type '(unsigned-byte 8)))
+                (value
+                  (unwind-protect
+                       (let ((tls (cl+ssl:make-ssl-client-stream
+                                   (usocket:socket-stream conn)
+                                   :hostname "localhost" :verify nil)))
+                         (unwind-protect (funcall client-fn tls)
+                           (ignore-errors (close tls))))
+                    (ignore-errors (usocket:socket-close conn)))))
+           (bt2:join-thread server)
+           (values value server-result))
+      (usocket:socket-close listener))))
+
+(deftest surface-is-complete
+  (ok (eq t (check-ssl-io-surface)))
+  (ok (eq :want-read (ssl-error-name +ssl-error-want-read+)))
+  (ok (null (ssl-error-name 99))))
+
+(deftest ssl-io-on-a-loopback-connection
+  (multiple-value-bind (client server)
+      (%call-with-tls-pair
+       ;; server: read "ping", answer "pong", then close (close_notify)
+       (lambda (tls)
+         (let ((buf (make-array 4 :element-type '(unsigned-byte 8))))
+           (read-sequence buf tls)
+           (write-sequence (%bytes "pong") tls)
+           (force-output tls)
+           (%string buf)))
+       ;; client: everything through the surface on the SSL*
+       (lambda (tls)
+         (let ((ssl (ssl-stream-handle tls))
+               (buf (make-array 64 :element-type '(unsigned-byte 8)
+                                   :initial-element 0))
+               (out '()))
+           (push (cffi:pointerp ssl) out)
+           (let ((mode (ssl-set-mode ssl (logior +ssl-mode-enable-partial-write+
+                                                 +ssl-mode-accept-moving-write-buffer+))))
+             (push (= 3 (logand mode 3)) out))
+           (let ((msg (%bytes "xxpingxx")))
+             (push (%retrying ssl (lambda () (ssl-write ssl msg :start 2 :end 6))) out))
+           (multiple-value-bind (n err wanted)
+               (%retrying ssl (lambda () (ssl-read ssl buf :start 10)))
+             (push (if (plusp n) (%string (subseq buf 10 (+ 10 n))) err) out)
+             (push wanted out))
+           (push (ssl-pending ssl) out)
+           ;; the server closes: SSL_read returns <= 0, then ZERO_RETURN
+           (multiple-value-bind (ret err) (%retrying ssl (lambda () (ssl-read ssl buf)))
+             (push (list ret err) out))
+           ;; take the SSL object over and free it ourselves
+           (setf (ssl-stream-handle tls) nil)
+           (push (null (ssl-stream-handle tls)) out)
+           (push (ssl-shutdown ssl) out)
+           (ssl-free ssl)
+           (nreverse out))))
+    (ok (equal "ping" server) (format nil "the server read ~s" server))
+    (destructuring-bind (pointerp mode-set wrote read wanted pending eof detached shutdown)
+        client
+      (ok pointerp "ssl-stream-handle is an SSL*")
+      (ok mode-set "ssl-set-mode adds the modes")
+      (ok (eql 4 wrote) "ssl-write sends BUFFER[START,END)")
+      (ok (equal "pong" read) (format nil "ssl-read got ~s" read))
+      ;; cl+ssl makes the descriptor non-blocking on SBCL outside Windows
+      (ok (or wanted #-(and sbcl (not win32)) t)
+          "the non-blocking SSL_read first answered WANT_READ")
+      (ok (eql 0 pending) "nothing left decrypted")
+      (ok (and (<= (first eof) 0) (eq :zero-return (second eof)))
+          (format nil "close_notify reads as ~s" eof))
+      (ok detached "setf ssl-stream-handle detaches the SSL object")
+      (ok (integerp shutdown) "ssl-shutdown answers"))))
+
+(deftest ssl-io-error-reports
+  (let ((c (make-condition 'ssl-io-error :operation "SSL_read" :ret -1
+                                         :code +ssl-error-ssl+
+                                         :queue '("error:0A000126:SSL routines::unexpected eof"))))
+    (ok (search "SSL_read failed" (princ-to-string c)))
+    (ok (search "(SSL)" (princ-to-string c)))
+    (ok (eql +ssl-error-ssl+ (ssl-io-error-code c))))
+  (ok (null (ssl-error-queue)) "a drained queue is empty"))
+
+(deftest ssl-io-checks-ranges
+  (ok (signals (ssl-read (cffi:null-pointer)
+                         (make-array 4 :element-type '(unsigned-byte 8))
+                         :start 3 :end 9))))

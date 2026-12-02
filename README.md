@@ -64,6 +64,39 @@ checkout). No `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH`.
 
 Smoke (linux/amd64): `scripts/smoke-clean-container.sh [version]` (Docker). It installs the package with cl-repo in the ci-base image, which has the distro `libssl3`, and checks that the overlay OpenSSL is bound and a verified TLS request works.
 
+## SSL I/O surface
+
+Since 3.5.9.5 the system exports the few OpenSSL calls a caller needs to drive
+the SSL object of a cl+ssl stream itself, for example to hold its own lock
+around every SSL call and wait for the descriptor outside it (io-socket/tls).
+The foreign functions are defined here, so callers use no cl+ssl internals.
+
+```lisp
+(let* ((tls (cl+ssl:make-ssl-client-stream fd :hostname "example.org"))
+       (ssl (cl-stack-ssl:ssl-stream-handle tls)))   ; the SSL*
+  (cl-stack-ssl:ssl-set-mode ssl (logior cl-stack-ssl:+ssl-mode-enable-partial-write+
+                                         cl-stack-ssl:+ssl-mode-accept-moving-write-buffer+))
+  (let ((ret (cl-stack-ssl:ssl-write ssl octets :start 0 :end n)))
+    (unless (plusp ret)
+      (case (cl-stack-ssl:ssl-error-name (cl-stack-ssl:ssl-get-error ssl ret))
+        ((:want-read :want-write) …)                  ; wait for the fd, retry
+        (t (cl-stack-ssl:signal-ssl-io-error ssl ret :operation "SSL_write"))))))
+```
+
+| Function | OpenSSL |
+|--|--|
+| `ssl-stream-handle` / `(setf ssl-stream-handle)` | the SSL* of a cl+ssl stream; set it to NIL to take the object over (then `ssl-free` is yours) |
+| `ssl-read`, `ssl-write` (octet vector, `:start` `:end`) | `SSL_read`, `SSL_write` (error queue cleared first) |
+| `ssl-get-error`, `ssl-error-name` | `SSL_get_error`, code → `:want-read` … |
+| `ssl-pending`, `ssl-set-mode`, `ssl-shutdown`, `ssl-free` | `SSL_pending`, `SSL_set_mode`, `SSL_shutdown`, `SSL_free` |
+| `ssl-error-queue`, `signal-ssl-io-error` → `ssl-io-error` | drain `ERR_get_error` |
+
+None of them locks: OpenSSL allows one thread at a time in an SSL object.
+`ssl-stream-handle` reads cl+ssl's `ssl-stream-handle` slot accessor, the one
+cl+ssl internal used (cl+ssl exports no accessor for it). Loading the system
+runs `check-ssl-io-surface`, which fails with a message naming anything missing:
+that accessor or one of the OpenSSL functions.
+
 ## Build natives locally
 
 ```bash

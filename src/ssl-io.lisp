@@ -1,0 +1,186 @@
+(in-package #:cl-stack-ssl)
+
+;;; SSL I/O surface: the few OpenSSL calls a caller needs to drive an SSL
+;;; object itself, for example to put its own lock around every SSL call and
+;;; wait for the descriptor outside it (io-socket/tls, io-protocol#14).
+;;;
+;;; The foreign functions are defined here, against the libssl / libcrypto
+;;; that cl+ssl opened (the overlay, see cl-stack-ssl/paths), so callers need
+;;; no cl+ssl internal function. One cl+ssl internal is used: the SSL-STREAM
+;;; slot accessor that holds the SSL* of a stream made by
+;;; CL+SSL:MAKE-SSL-CLIENT-STREAM or MAKE-SSL-SERVER-STREAM. cl+ssl exports no
+;;; accessor for it. CHECK-SSL-IO-SURFACE runs when this file loads and fails
+;;; with a clear message if that accessor or a foreign function is missing.
+
+(defconstant +ssl-error-none+ 0)
+(defconstant +ssl-error-ssl+ 1)
+(defconstant +ssl-error-want-read+ 2)
+(defconstant +ssl-error-want-write+ 3)
+(defconstant +ssl-error-want-x509-lookup+ 4)
+(defconstant +ssl-error-syscall+ 5)
+(defconstant +ssl-error-zero-return+ 6)
+(defconstant +ssl-error-want-connect+ 7)
+(defconstant +ssl-error-want-accept+ 8)
+
+(defconstant +ssl-mode-enable-partial-write+ 1
+  "SSL_MODE_ENABLE_PARTIAL_WRITE: SSL_write may return after part of the buffer.")
+(defconstant +ssl-mode-accept-moving-write-buffer+ 2
+  "SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER: a retried SSL_write may pass another address.")
+
+(defconstant +ssl-ctrl-mode+ 33)
+
+(defparameter *ssl-io-foreign-functions*
+  '("SSL_read" "SSL_write" "SSL_get_error" "SSL_pending" "SSL_shutdown"
+    "SSL_free" "SSL_ctrl" "ERR_get_error" "ERR_clear_error" "ERR_error_string_n")
+  "OpenSSL functions this surface calls.")
+
+(cffi:defcfun ("SSL_read" %ssl-read) :int (ssl :pointer) (buf :pointer) (num :int))
+(cffi:defcfun ("SSL_write" %ssl-write) :int (ssl :pointer) (buf :pointer) (num :int))
+(cffi:defcfun ("SSL_get_error" %ssl-get-error) :int (ssl :pointer) (ret :int))
+(cffi:defcfun ("SSL_pending" %ssl-pending) :int (ssl :pointer))
+(cffi:defcfun ("SSL_shutdown" %ssl-shutdown) :int (ssl :pointer))
+(cffi:defcfun ("SSL_free" %ssl-free) :void (ssl :pointer))
+(cffi:defcfun ("SSL_ctrl" %ssl-ctrl) :long (ssl :pointer) (cmd :int) (larg :long) (parg :pointer))
+(cffi:defcfun ("ERR_get_error" %err-get-error) :unsigned-long)
+(cffi:defcfun ("ERR_clear_error" %err-clear-error) :void)
+(cffi:defcfun ("ERR_error_string_n" %err-error-string-n) :void
+  (e :unsigned-long) (buf :pointer) (len :size))
+
+;;; The one cl+ssl internal. Found by name at load, so a cl+ssl that renamed
+;;; it fails here instead of interning a new, undefined symbol.
+
+(defvar *ssl-stream-handle-symbol* nil
+  "CL+SSL::SSL-STREAM-HANDLE, the slot accessor holding a cl+ssl stream's SSL*.")
+
+(defun check-ssl-io-surface ()
+  "Signal an error naming what is missing unless cl+ssl's SSL-STREAM-HANDLE
+accessor (reader and SETF writer) and every OpenSSL function this surface calls
+are present. Runs when cl-stack-ssl loads. → T."
+  (let* ((package (find-package "CL+SSL"))
+         (sym (and package (find-symbol "SSL-STREAM-HANDLE" package)))
+         (missing '()))
+    (unless (and sym (fboundp sym) (fboundp `(setf ,sym)))
+      (push "cl+ssl::ssl-stream-handle (reader and setf)" missing))
+    (dolist (name *ssl-io-foreign-functions*)
+      (unless (cffi:foreign-symbol-pointer name)
+        (push (format nil "foreign function ~a" name) missing)))
+    (when missing
+      (error "cl-stack-ssl: the SSL I/O surface cannot work with this cl+ssl / ~
+OpenSSL; missing: ~{~a~^, ~}" (nreverse missing)))
+    (setf *ssl-stream-handle-symbol* sym)
+    t))
+
+(check-ssl-io-surface)
+
+(defun ssl-stream-handle (ssl-stream)
+  "The SSL* (a foreign pointer) of SSL-STREAM, a stream made by
+CL+SSL:MAKE-SSL-CLIENT-STREAM or MAKE-SSL-SERVER-STREAM, or NIL once cl+ssl
+closed it. SETF it to NIL to take the SSL object over: cl+ssl's CLOSE then
+neither shuts it down nor frees it, and freeing it with SSL-FREE is yours."
+  (funcall *ssl-stream-handle-symbol* ssl-stream))
+
+(defun (setf ssl-stream-handle) (new ssl-stream)
+  (funcall (fdefinition `(setf ,*ssl-stream-handle-symbol*)) new ssl-stream))
+
+;;; Conditions
+
+(define-condition ssl-io-error (error)
+  ((operation :initarg :operation :initform nil :reader ssl-io-error-operation
+              :documentation "The OpenSSL function that failed, a string.")
+   (ret :initarg :ret :initform nil :reader ssl-io-error-ret
+        :documentation "What that function returned.")
+   (code :initarg :code :initform nil :reader ssl-io-error-code
+         :documentation "SSL_get_error's code, one of the +SSL-ERROR-…+ constants.")
+   (queue :initarg :queue :initform '() :reader ssl-io-error-queue
+          :documentation "The OpenSSL error queue of the failing thread, as strings."))
+  (:report (lambda (c s)
+             (format s "~a failed: return ~a, SSL_get_error ~a~@[ (~a)~]~{~%  ~a~}"
+                     (or (ssl-io-error-operation c) "SSL call")
+                     (ssl-io-error-ret c)
+                     (ssl-io-error-code c)
+                     (ssl-error-name (ssl-io-error-code c))
+                     (ssl-io-error-queue c))))
+  (:documentation "An SSL call made through this surface failed. The error
+queue was drained into QUEUE."))
+
+(defun ssl-error-name (code)
+  "SSL_get_error's CODE as a keyword such as :WANT-READ, or NIL if unknown."
+  (case code
+    (#.+ssl-error-none+ :none)
+    (#.+ssl-error-ssl+ :ssl)
+    (#.+ssl-error-want-read+ :want-read)
+    (#.+ssl-error-want-write+ :want-write)
+    (#.+ssl-error-want-x509-lookup+ :want-x509-lookup)
+    (#.+ssl-error-syscall+ :syscall)
+    (#.+ssl-error-zero-return+ :zero-return)
+    (#.+ssl-error-want-connect+ :want-connect)
+    (#.+ssl-error-want-accept+ :want-accept)))
+
+(defun ssl-error-queue ()
+  "Drain this thread's OpenSSL error queue. → its entries as strings, oldest first."
+  (cffi:with-foreign-object (buf :char 256)
+    (loop for e = (%err-get-error)
+          until (zerop e)
+          collect (progn (%err-error-string-n e buf 256)
+                         (cffi:foreign-string-to-lisp buf)))))
+
+(defun signal-ssl-io-error (ssl ret &key operation (code (ssl-get-error ssl ret)))
+  "Signal SSL-IO-ERROR for RET, what OPERATION (a string such as \"SSL_read\")
+returned on SSL, with SSL_get_error's CODE, draining the error queue into it."
+  (error 'ssl-io-error :operation operation :ret ret :code code
+                       :queue (ssl-error-queue)))
+
+;;; SSL calls. None of them locks: OpenSSL allows one thread at a time in an
+;;; SSL object, and serializing the calls is the caller's job.
+
+(deftype octets () '(simple-array (unsigned-byte 8) (*)))
+
+(defun %io (fn ssl buffer start end)
+  (declare (type octets buffer))
+  (let ((end (or end (length buffer))))
+    (assert (<= 0 start end (length buffer)) (start end)
+            "~a..~a is not a range of a ~a-octet buffer" start end (length buffer))
+    ;; SSL_get_error reads the thread's queue: start the call with it empty
+    (%err-clear-error)
+    (cffi:with-pointer-to-vector-data (ptr buffer)
+      (funcall fn ssl (cffi:inc-pointer ptr start) (- end start)))))
+
+(defun ssl-read (ssl buffer &key (start 0) end)
+  "SSL_read into BUFFER[START,END), an (unsigned-byte 8) simple vector, on SSL
+(an SSL*, see SSL-STREAM-HANDLE). → SSL_read's return: a positive count, or
+<= 0, which SSL-GET-ERROR explains. Never waits on a non-blocking descriptor."
+  (%io #'%ssl-read ssl buffer start end))
+
+(defun ssl-write (ssl buffer &key (start 0) end)
+  "SSL_write of BUFFER[START,END), an (unsigned-byte 8) simple vector, on SSL.
+→ SSL_write's return: a positive count, or <= 0, which SSL-GET-ERROR explains.
+With +SSL-MODE-ENABLE-PARTIAL-WRITE+ set the count may be less than asked."
+  (%io #'%ssl-write ssl buffer start end))
+
+(defun ssl-get-error (ssl ret)
+  "SSL_get_error for RET, the return of the last SSL call on SSL in this
+thread. → one of the +SSL-ERROR-…+ constants (SSL-ERROR-NAME gives a keyword)."
+  (%ssl-get-error ssl ret))
+
+(defun ssl-pending (ssl)
+  "SSL_pending: octets of a record already decrypted in SSL that SSL-READ
+returns without touching the descriptor."
+  (%ssl-pending ssl))
+
+(defun ssl-set-mode (ssl mode)
+  "SSL_set_mode: add MODE (+SSL-MODE-…+ constants, LOGIOR'd) to SSL's mode.
+→ the new mode."
+  (%ssl-ctrl ssl +ssl-ctrl-mode+ mode (cffi:null-pointer)))
+
+(defun ssl-shutdown (ssl)
+  "SSL_shutdown: send close_notify (first call) or check for the peer's.
+→ 1 when both are done, 0 when ours is sent, < 0 on failure or a wait
+(SSL-GET-ERROR). Does not wait on a non-blocking descriptor."
+  (%err-clear-error)
+  (%ssl-shutdown ssl))
+
+(defun ssl-free (ssl)
+  "SSL_free. Only for an SSL object taken over from cl+ssl (SETF SSL-STREAM-HANDLE
+to NIL first), and only once."
+  (%ssl-free ssl)
+  nil)
