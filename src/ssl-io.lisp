@@ -12,15 +12,19 @@
 ;;; accessor for it. CHECK-SSL-IO-SURFACE runs when this file loads and fails
 ;;; with a clear message if that accessor or a foreign function is missing.
 
-(defconstant +ssl-error-none+ 0)
-(defconstant +ssl-error-ssl+ 1)
-(defconstant +ssl-error-want-read+ 2)
-(defconstant +ssl-error-want-write+ 3)
-(defconstant +ssl-error-want-x509-lookup+ 4)
-(defconstant +ssl-error-syscall+ 5)
-(defconstant +ssl-error-zero-return+ 6)
-(defconstant +ssl-error-want-connect+ 7)
-(defconstant +ssl-error-want-accept+ 8)
+;;; SSL-ERROR-NAME reads these with #. inside CASE, so their values must exist
+;;; at compile time. DEFCONSTANT alone does not promise that (CLHS: SBCL
+;;; evaluates the value then, CCL does not; cl-stack-ssl#29).
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defconstant +ssl-error-none+ 0)
+  (defconstant +ssl-error-ssl+ 1)
+  (defconstant +ssl-error-want-read+ 2)
+  (defconstant +ssl-error-want-write+ 3)
+  (defconstant +ssl-error-want-x509-lookup+ 4)
+  (defconstant +ssl-error-syscall+ 5)
+  (defconstant +ssl-error-zero-return+ 6)
+  (defconstant +ssl-error-want-connect+ 7)
+  (defconstant +ssl-error-want-accept+ 8))
 
 (defconstant +ssl-mode-enable-partial-write+ 1
   "SSL_MODE_ENABLE_PARTIAL_WRITE: SSL_write may return after part of the buffer.")
