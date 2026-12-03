@@ -15,13 +15,25 @@ on:
         required: false
         default: "ghcr.io"
       macos_runner:
-        description: "darwin build runner: hosted (macos-latest) or self-hosted (the cl-fallback Mac, egao1980/cl-repository#242)"
+        description: "darwin build runner: auto (the cl-fallback Mac when its dispatcher is up, else hosted; cl-repository#255), hosted (macos-latest) or self-hosted (wait for the Mac)"
         required: false
-        default: "hosted"
+        default: "auto"
         type: choice
-        options: [hosted, self-hosted]
+        options: [auto, hosted, self-hosted]
 
 jobs:
+  # macOS: self-hosted first, hosted when the Mac is away (cl-repository#253,
+  # #255). Rules: cl-repository .github/actions/macos-runner.
+  route:
+    runs-on: ubuntu-latest
+    outputs:
+      map: ${{ steps.mac.outputs.map }}
+    steps:
+      - id: mac
+        uses: egao1980/cl-repository/.github/actions/macos-runner@main
+        with:
+          mode: ${{ inputs.macos_runner == 'hosted' && 'false' || vars.SELF_HOSTED_MACOS }}
+
   # Package version = OpenSSL version + package revision. Input, else the v*
   # tag, else the .asd :version; OpenSSL builds from the first three parts.
   resolve-version:
@@ -47,7 +59,7 @@ jobs:
           echo "package version=$V"
 
   build:
-    needs: resolve-version
+    needs: [route, resolve-version]
     strategy:
       fail-fast: false
       matrix:
@@ -61,15 +73,19 @@ jobs:
             runner: ubuntu-24.04-arm
           - os: darwin
             arch: arm64
-            # Hosted macOS sometimes gets no runner (cl-repository#242);
-            # dispatch with macos_runner=self-hosted to build on the Mac.
-            runner: ${{ inputs.macos_runner == 'self-hosted' && fromJSON('["self-hosted","macOS","ARM64","cl-fallback"]') || 'macos-latest' }}
+            # Routed by the route job; dispatch with macos_runner=self-hosted
+            # to wait for the Mac, hosted to skip it.
+            runner: macos-latest
           # Hosted — self-hosted [overlay] runner is often offline; overlay-ci.md default.
           - os: windows
             arch: amd64
             runner: windows-latest
 
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ (inputs.macos_runner == 'self-hosted' && matrix.os == 'darwin' && fromJSON('["self-hosted","macOS","ARM64","cl-fallback"]')) || fromJSON(needs.route.outputs.map)[matrix.runner] || matrix.runner }}
+    env:
+      # The self-hosted Mac runs a newer macOS than hosted runners: pin the
+      # minimum so both build the same natives (cl-repository#255).
+      MACOSX_DEPLOYMENT_TARGET: "26.0"
     steps:
       - uses: actions/checkout@v5
 
