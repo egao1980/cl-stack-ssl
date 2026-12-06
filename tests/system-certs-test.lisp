@@ -80,6 +80,55 @@
           (lambda ()
             (ng (%source-of (discover-system-cert-store) :env-file)))))))))
 
+(defun %call-with-staging (file marker staged fn)
+  "Run FN with SSL_CERT_FILE, its inherited marker and the Lisp staged value set."
+  (let ((cl-stack-ssl::*staged-ssl-cert-file* staged))
+    (%call-with-env
+     "SSL_CERT_FILE" file
+     (lambda ()
+       (%call-with-env
+        "CL_STACK_SSL_STAGED_SSL_CERT_FILE" marker
+        (lambda () (funcall fn)))))))
+
+(defun %apply-rejected-file (path)
+  "Apply a :FILE descriptor OpenSSL rejects; staging on, errors downgraded."
+  (handler-bind ((warning #'muffle-warning))
+    (ssl-ctx-use-system-cert-store (cl-stack-ssl::%global-ssl-ctx)
+                                   :descriptors `((:source :file :path ,path))
+                                   :errorp nil
+                                   :setenv t)))
+
+(defun %staging-state ()
+  (list (%env "SSL_CERT_FILE")
+        (%env "CL_STACK_SSL_STAGED_SSL_CERT_FILE")
+        cl-stack-ssl::*staged-ssl-cert-file*))
+
+(deftest rejected-ca-file-is-not-staged
+  "A CA file OpenSSL refuses must not end up in SSL_CERT_FILE (issue #32)."
+  (uiop:with-temporary-file (:pathname path :type "pem")
+    (with-open-file (out path :direction :output :if-exists :supersede)
+      (write-line "not a certificate" out))
+    (%call-with-staging
+     nil nil nil
+     (lambda ()
+       (ng (%apply-rejected-file (uiop:native-namestring path)))
+       (ok (equal '(nil nil nil) (%staging-state))
+           "nothing staged")))))
+
+(deftest rejected-ca-file-keeps-previous-staging
+  "A rejected CA file leaves an earlier staged path in place."
+  (uiop:with-temporary-file (:pathname good :type "pem")
+    (uiop:with-temporary-file (:pathname bad :type "pem")
+      (with-open-file (out bad :direction :output :if-exists :supersede)
+        (write-line "not a certificate" out))
+      (let ((good (uiop:native-namestring good)))
+        (%call-with-staging
+         good good good
+         (lambda ()
+           (ng (%apply-rejected-file (uiop:native-namestring bad)))
+           (ok (equal (list good good good) (%staging-state))
+               "previous staging kept")))))))
+
 (deftest pem-cert-count-positive
   (let ((desc (or (%source-of *system-cert-store* :keychain)
                   (%source-of *system-cert-store* :windows-root)
