@@ -168,3 +168,54 @@
               "libssl is the overlay's")
           ;; a call cl+ssl makes on every handshake resolves
           (ok (cl+ssl::openssl-is-at-least 3 0))))))
+
+;;; #34: the exported trust store is one content-addressed file per store
+;;; content, reused by every process, instead of a new temp file each time.
+
+(defun %call-with-scratch-dir (fn)
+  (let ((dir (uiop:ensure-directory-pathname
+              (merge-pathnames (format nil "cl-stack-ssl-test-~36R/" (random (expt 36 8)))
+                               (uiop:temporary-directory)))))
+    (ensure-directories-exist dir)
+    (unwind-protect (funcall fn dir)
+      (uiop:delete-directory-tree dir :validate t :if-does-not-exist :ignore))))
+
+(defun %pem-files (dir)
+  (directory (merge-pathnames "*.pem" dir)))
+
+(deftest exported-pem-is-reused-across-processes
+  #-darwin (skip "Keychain export is macOS only")
+  #+darwin
+  (%call-with-scratch-dir
+   (lambda (dir)
+     (let ((uiop:*temporary-directory* dir)
+           (cl-stack-ssl::*trust-store-directory* dir)
+           (cl-stack-ssl::*exported-pem-path* nil))
+       (let ((first (getf (cl-stack-ssl::%export-keychain-pem) :path)))
+         ;; what a new process starts with
+         (setf cl-stack-ssl::*exported-pem-path* nil)
+         (let ((second (getf (cl-stack-ssl::%export-keychain-pem) :path)))
+           (ok (equal first second) "same store, same file")
+           (ok (= 1 (length (%pem-files dir))) "no file per process")))))))
+
+(defun %der (&rest octets)
+  (make-array (length octets) :element-type '(unsigned-byte 8)
+                              :initial-contents octets))
+
+(deftest pem-bundle-is-content-addressed
+  (%call-with-scratch-dir
+   (lambda (dir)
+     (let* ((cl-stack-ssl::*trust-store-directory* dir)
+            (a (cl-stack-ssl::%store-pem-bundle (list (%der 1 2 3))))
+            (again (cl-stack-ssl::%store-pem-bundle (list (%der 1 2 3))))
+            (b (cl-stack-ssl::%store-pem-bundle (list (%der 4 5)))))
+       (ok (equal a again) "same content, same file")
+       (ok (not (equal a b)) "new content, new file")
+       (ok (= 2 (length (%pem-files dir))))
+       (ok (null (directory (merge-pathnames "*.tmp" dir))) "no temp file left")
+       (ok (search "AQID" (uiop:read-file-string a)) "the bundle holds the certificate")
+       (testing "a deleted bundle is written again"
+         (delete-file a)
+         (let ((c (cl-stack-ssl::%store-pem-bundle (list (%der 1 2 3)))))
+           (ok (equal a c))
+           (ok (probe-file c))))))))
