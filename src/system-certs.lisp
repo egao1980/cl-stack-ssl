@@ -379,6 +379,18 @@
     (t (error 'system-cert-store-error
               :message (format nil "invalid SSL_CTX ~S" context)))))
 
+;; Staged only after OpenSSL accepted PATH: a rejected location must not
+;; leak to later :default contexts or child processes (issue #32).
+(defun %stage-cert-env (name path)
+  "Export PATH as NAME (SSL_CERT_FILE / SSL_CERT_DIR) unless the user set NAME."
+  (let ((file-p (string= name "SSL_CERT_FILE")))
+    (unless (%user-env name (if file-p *staged-ssl-cert-file* *staged-ssl-cert-dir*))
+      (setf (uiop:getenv name) path
+            (uiop:getenv (concatenate 'string "CL_STACK_SSL_STAGED_" name)) path)
+      (if file-p
+          (setf *staged-ssl-cert-file* path)
+          (setf *staged-ssl-cert-dir* path)))))
+
 (defun %apply-descriptor (ctx descriptor &key setenv)
   (let ((source (getf descriptor :source))
         (path (getf descriptor :path))
@@ -388,21 +400,17 @@
        (unless (and path (uiop:file-exists-p path))
          (error 'system-cert-store-error
                 :message (format nil "CA file missing: ~A" path)))
-       (when (and setenv (not (%user-env "SSL_CERT_FILE" *staged-ssl-cert-file*)))
-         (setf (uiop:getenv "SSL_CERT_FILE") path
-               (uiop:getenv "CL_STACK_SSL_STAGED_SSL_CERT_FILE") path
-               *staged-ssl-cert-file* path))
        (cl+ssl::ssl-ctx-set-verify-location ctx path)
+       (when setenv
+         (%stage-cert-env "SSL_CERT_FILE" path))
        descriptor)
       ((:env-dir :dir)
        (unless (and path (uiop:directory-exists-p path))
          (error 'system-cert-store-error
                 :message (format nil "CA directory missing: ~A" path)))
-       (when (and setenv (not (%user-env "SSL_CERT_DIR" *staged-ssl-cert-dir*)))
-         (setf (uiop:getenv "SSL_CERT_DIR") path
-               (uiop:getenv "CL_STACK_SSL_STAGED_SSL_CERT_DIR") path
-               *staged-ssl-cert-dir* path))
        (cl+ssl::ssl-ctx-set-verify-location ctx path)
+       (when setenv
+         (%stage-cert-env "SSL_CERT_DIR" path))
        descriptor)
       (:winstore
        (unless (%ssl-ctx-load-verify-store ctx (or uri "org.openssl.winstore:"))

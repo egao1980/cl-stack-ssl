@@ -29,6 +29,9 @@ Package versions are `<openssl>[.<packaging revision>]`: 3.5.9.1 ships OpenSSL 3
 Loading the system installs the **OS trust store** on cl+ssl's global
 `SSL_CTX` (overlay OpenSSL has no compiled-in `OPENSSLDIR` on the
 consumer machine). `SSL_CERT_FILE` / `SSL_CERT_DIR` win when set.
+When they are unset, the path OpenSSL accepted is exported as
+`SSL_CERT_FILE` / `SSL_CERT_DIR` for later `:default` contexts and child
+processes. Since 3.5.9.7 a location OpenSSL rejects is never exported (#32).
 
 | Platform | Source |
 |----------|--------|
