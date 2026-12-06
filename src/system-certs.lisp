@@ -156,23 +156,67 @@
           do (write-line (subseq b64 i (min (length b64) (+ i 64))) s))
     (write-line "-----END CERTIFICATE-----" s)))
 
-(defun %write-pem-bundle (ders path)
-  (with-open-file (out path :direction :output :if-exists :supersede
-                            :if-does-not-exist :create)
+;;; The exported bundle is staged as SSL_CERT_FILE for child processes, so it
+;;; must outlive this process. One file per store content, named by its
+;;; SHA-256, in a per-user cache directory: every process with the same store
+;;; reuses it; a new file appears only when the store changes (#34).
+
+(defvar *trust-store-directory* nil
+  "Directory for exported trust-store PEM bundles (macOS Keychain, Windows
+ROOT). NIL: the user cache directory, $XDG_CACHE_HOME/cl-stack-ssl/
+(~/.cache/cl-stack-ssl/ by default).")
+
+(defvar *exported-pem-path* nil
+  "PEM bundle this process exported last, or NIL.")
+
+(defun %trust-store-directory ()
+  (uiop:ensure-directory-pathname
+   (or *trust-store-directory* (uiop:xdg-cache-home "cl-stack-ssl/"))))
+
+(defun %pem-bundle-text (ders)
+  (with-output-to-string (out)
     (dolist (der ders)
       (write-string (%der-to-pem der) out)
-      (terpri out)))
-  path)
+      (terpri out))))
 
-(defvar *exported-pem-path* nil)
+(defun %sha256-hex (string)
+  "Hex SHA-256 of the ASCII STRING, through the loaded libcrypto."
+  (let ((n (length string)))
+    (cffi:with-foreign-objects ((in :uint8 (max n 1)) (md :uint8 32))
+      (dotimes (i n)
+        (setf (cffi:mem-aref in :uint8 i) (char-code (char string i))))
+      (cffi:foreign-funcall "SHA256" :pointer in :size n :pointer md :pointer)
+      (with-output-to-string (s)
+        (dotimes (i 32)
+          (format s "~(~2,'0x~)" (cffi:mem-aref md :uint8 i)))))))
 
-(defun %exported-pem-path ()
-  (or *exported-pem-path*
-      (setf *exported-pem-path*
-            (uiop:with-temporary-file (:pathname path :keep t
-                                       :prefix "cl-stack-ssl-certs-"
-                                       :type "pem")
-              path))))
+(defun %store-pem-bundle (ders)
+  "Write DERS as a PEM bundle named by its content hash unless that file is
+there already; return its path. Written beside the final name and renamed into
+place, so a reader never sees a partial bundle."
+  (let* ((text (%pem-bundle-text ders))
+         (dir (ensure-directories-exist (%trust-store-directory)))
+         (path (merge-pathnames
+                (make-pathname :name (format nil "trust-store-~A" (%sha256-hex text))
+                               :type "pem")
+                dir)))
+    (unless (probe-file path)
+      (let ((tmp (uiop:with-temporary-file (:pathname tmp :keep t
+                                            :directory dir
+                                            :prefix "trust-store-"
+                                            :type "tmp")
+                   tmp)))
+        (unwind-protect
+             (progn
+               (with-open-file (out tmp :direction :output :if-exists :supersede)
+                 (write-string text out))
+               (handler-case (rename-file tmp path)
+                 ;; another process won the race: same content, keep its file
+                 (file-error (e)
+                   (unless (probe-file path) (error e)))))
+          (when (probe-file tmp)
+            (delete-file tmp)))))
+    (setf *exported-pem-path* path)))
 
 ;;; --- macOS Keychain ------------------------------------------------------------
 
@@ -265,8 +309,7 @@
            (unique (remove-duplicates ders :test #'equalp)))
       (unless unique
         (return-from %export-keychain-pem nil))
-      (let ((path (%exported-pem-path)))
-        (%write-pem-bundle unique path)
+      (let ((path (%store-pem-bundle unique)))
         `(:source :keychain
           :path ,(%native-path path)
           :count ,(length unique))))))
@@ -320,8 +363,7 @@
                (push (%cert-context-der ctx) ders))
              (unless ders
                (return-from %export-windows-root-pem nil))
-             (let ((path (%exported-pem-path)))
-               (%write-pem-bundle (nreverse ders) path)
+             (let ((path (%store-pem-bundle (nreverse ders))))
                `(:source :windows-root
                  :path ,(%native-path path)
                  :count ,(length ders))))

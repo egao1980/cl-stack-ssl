@@ -33,6 +33,13 @@ When they are unset, the path OpenSSL accepted is exported as
 `SSL_CERT_FILE` / `SSL_CERT_DIR` for later `:default` contexts and child
 processes. Since 3.5.9.7 a location OpenSSL rejects is never exported (#32).
 
+On macOS and Windows the OS store is exported to a PEM bundle in
+`$XDG_CACHE_HOME/cl-stack-ssl/` (`~/.cache/cl-stack-ssl/`), named by its
+SHA-256. Every process with the same store reuses that file; a new one appears
+only when the store changes. Before 3.5.9.8 each process left a
+`cl-stack-ssl-certs-*.pem` in `TMPDIR` (#34). Those are safe to delete:
+`find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'cl-stack-ssl-certs-*.pem' -mmin +60 -delete`.
+
 | Platform | Source |
 |----------|--------|
 | Linux / Unix | `ca-certificates.crt` / hashed `/etc/ssl/certs` (and siblings) |
