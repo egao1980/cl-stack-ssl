@@ -148,10 +148,14 @@ here. → CLIENT-FN's value and SERVER-FN's (or the condition it signalled)."
        (lambda (tls)
          (read-byte tls)
          ;; the client sent no certificate
-         (multiple-value-list (ssl-peer-certificate (ssl-stream-handle tls))))
+         (prog1 (multiple-value-list (ssl-peer-certificate (ssl-stream-handle tls)))
+           ;; answer, so the client does not close first (a reset on Windows)
+           (write-byte 2 tls)
+           (force-output tls)))
        (lambda (tls)
          (write-byte 1 tls)
          (force-output tls)
+         (read-byte tls)
          (multiple-value-list (ssl-peer-certificate (ssl-stream-handle tls)))))
     (destructuring-bind (der verified) client
       (ok (typep der '(simple-array (unsigned-byte 8) (*))) "the server's DER")
