@@ -107,6 +107,40 @@ cl+ssl internal used (cl+ssl exports no accessor for it). Loading the system
 runs `check-ssl-io-surface`, which fails with a message naming anything missing:
 that accessor or one of the OpenSSL functions.
 
+## TLS defaults (3.5.9.9)
+
+Loading the system sets these on cl+ssl's global SSL_CTX (reasons and
+sources: cl-stack [crypto.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/crypto.md#algorithm-defaults-2026-12)):
+
+| Setting | Value |
+|--|--|
+| Minimum version | TLS 1.2 |
+| TLS 1.2 suites | `ECDHE+AESGCM:ECDHE+CHACHA20` (no RSA key exchange, no CBC) |
+| TLS 1.3 suites | OpenSSL 3.5 default (AES-256-GCM, ChaCha20-Poly1305, AES-128-GCM) |
+| Key-share groups | OpenSSL 3.5 default, hybrid post-quantum first: `X25519MLKEM768`, then `X25519` / `secp256r1`, … |
+
+A loopback handshake between two stack peers negotiates TLS 1.3 with
+`X25519MLKEM768`. Opt out with `(setf cl-stack-ssl:*tls-defaults* nil)`
+before loading or `CL_STACK_SSL_NO_TLS_DEFAULTS=1`. Contexts of your own:
+
+```lisp
+(let ((ctx (cl+ssl:make-context)))
+  (cl-stack-ssl:apply-tls-defaults :context ctx)                       ; same defaults
+  (cl-stack-ssl:apply-tls-defaults :context ctx :groups "X25519MLKEM768:X25519")
+  …)
+```
+
+What a connection got (`ssl` from `ssl-stream-handle`):
+
+```lisp
+(cl-stack-ssl:ssl-version-name ssl)  ; "TLSv1.3"
+(cl-stack-ssl:ssl-group-name ssl)    ; "X25519MLKEM768"
+(cl-stack-ssl:ssl-cipher-name ssl)   ; "TLS_AES_256_GCM_SHA384"
+```
+
+Also: `ssl-ctx-min-proto-version`, `ssl-ctx-set-max-proto-version`,
+`ssl-ctx-cipher-names`; a rejected value signals `tls-defaults-error`.
+
 ## Build natives locally
 
 ```bash

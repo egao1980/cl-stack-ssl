@@ -34,9 +34,11 @@ initializes cl+ssl from scratch."
 (defun restore-ssl-state ()
   "When a saved image starts: forget what the saving process left (in case no
 dump hook ran), then install the OS trust store on a new global SSL_CTX unless
-*AUTO-SYSTEM-CERT-STORE* is false or CL_STACK_SSL_NO_SYSTEM_CERTS is set."
+*AUTO-SYSTEM-CERT-STORE* is false or CL_STACK_SSL_NO_SYSTEM_CERTS is set, and
+the TLS defaults unless *TLS-DEFAULTS* is false or CL_STACK_SSL_NO_TLS_DEFAULTS is set."
   (forget-ssl-state)
-  (%auto-install-system-cert-store))
+  (%auto-install-system-cert-store)
+  (%auto-apply-tls-defaults))
 
 ;;; uiop:dump-image saves through save-lisp-and-die on SBCL, so SBCL's own
 ;;; hooks cover both ways to save; the UIOP hooks serve the other Lisps.
