@@ -39,4 +39,18 @@
            #:+ssl-error-want-connect+
            #:+ssl-error-want-accept+
            #:+ssl-mode-enable-partial-write+
-           #:+ssl-mode-accept-moving-write-buffer+))
+           #:+ssl-mode-accept-moving-write-buffer+
+           ;; TLS defaults (src/tls-defaults.lisp)
+           #:*tls-defaults*
+           #:+tls1-2-version+
+           #:+tls1-3-version+
+           #:+tls-1.2-cipher-list+
+           #:tls-defaults-error
+           #:tls-defaults-error-message
+           #:apply-tls-defaults
+           #:ssl-ctx-min-proto-version
+           #:ssl-ctx-set-max-proto-version
+           #:ssl-ctx-cipher-names
+           #:ssl-version-name
+           #:ssl-cipher-name
+           #:ssl-group-name))
