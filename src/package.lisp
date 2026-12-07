@@ -21,6 +21,7 @@
            #:ssl-set-mode
            #:ssl-shutdown
            #:ssl-free
+           #:ssl-peer-certificate
            #:ssl-error-name
            #:ssl-error-queue
            #:ssl-io-error

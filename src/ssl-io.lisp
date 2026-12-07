@@ -35,7 +35,8 @@
 
 (defparameter *ssl-io-foreign-functions*
   '("SSL_read" "SSL_write" "SSL_get_error" "SSL_pending" "SSL_shutdown"
-    "SSL_free" "SSL_ctrl" "ERR_get_error" "ERR_clear_error" "ERR_error_string_n")
+    "SSL_free" "SSL_ctrl" "ERR_get_error" "ERR_clear_error" "ERR_error_string_n"
+    "SSL_get1_peer_certificate" "SSL_get_verify_result" "i2d_X509" "X509_free")
   "OpenSSL functions this surface calls.")
 
 (cffi:defcfun ("SSL_read" %ssl-read) :int (ssl :pointer) (buf :pointer) (num :int))
@@ -49,6 +50,10 @@
 (cffi:defcfun ("ERR_clear_error" %err-clear-error) :void)
 (cffi:defcfun ("ERR_error_string_n" %err-error-string-n) :void
   (e :unsigned-long) (buf :pointer) (len :size))
+(cffi:defcfun ("SSL_get1_peer_certificate" %ssl-get1-peer-certificate) :pointer (ssl :pointer))
+(cffi:defcfun ("SSL_get_verify_result" %ssl-get-verify-result) :long (ssl :pointer))
+(cffi:defcfun ("i2d_X509" %i2d-x509) :int (x509 :pointer) (out :pointer))
+(cffi:defcfun ("X509_free" %x509-free) :void (x509 :pointer))
 
 ;;; The one cl+ssl internal. Found by name at load, so a cl+ssl that renamed
 ;;; it fails here instead of interning a new, undefined symbol.
@@ -188,3 +193,30 @@ returns without touching the descriptor."
 to NIL first), and only once."
   (%ssl-free ssl)
   nil)
+
+;;; Peer certificate: what a server needs to know who connected (mutual TLS).
+
+(defconstant +x509-v-ok+ 0 "X509_V_OK: the verify result of a chain that verified.")
+
+(defun ssl-peer-certificate (ssl)
+  "The certificate the peer of SSL sent, as DER octets, or NIL when it sent
+none.  Second value: true when OpenSSL verified it (SSL_get_verify_result is
+X509_V_OK), so it chains to a trusted CA of the context.  Call it after the
+handshake."
+  (let ((x509 (%ssl-get1-peer-certificate ssl)))
+    (if (cffi:null-pointer-p x509)
+        (values nil nil)
+        (unwind-protect
+             (let ((size (%i2d-x509 x509 (cffi:null-pointer))))
+               (when (minusp size)
+                 (signal-ssl-io-error ssl size :operation "i2d_X509"
+                                               :code +ssl-error-ssl+))
+               (let ((der (make-array size :element-type '(unsigned-byte 8))))
+                 (cffi:with-foreign-object (buffer :unsigned-char size)
+                   (cffi:with-foreign-object (cursor :pointer)
+                     (setf (cffi:mem-ref cursor :pointer) buffer)
+                     (%i2d-x509 x509 cursor))
+                   (dotimes (i size)
+                     (setf (aref der i) (cffi:mem-aref buffer :unsigned-char i))))
+                 (values der (= +x509-v-ok+ (%ssl-get-verify-result ssl)))))
+          (%x509-free x509)))))

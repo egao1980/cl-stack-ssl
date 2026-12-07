@@ -139,3 +139,27 @@ here. → CLIENT-FN's value and SERVER-FN's (or the condition it signalled)."
   (ok (signals (ssl-read (cffi:null-pointer)
                          (make-array 4 :element-type '(unsigned-byte 8))
                          :start 3 :end 9))))
+
+;;; Peer certificate (http-server-protocol#42): DER and whether it verified.
+
+(deftest peer-certificate-on-a-loopback-connection
+  (multiple-value-bind (client server)
+      (%call-with-tls-pair
+       (lambda (tls)
+         (read-byte tls)
+         ;; the client sent no certificate
+         (prog1 (multiple-value-list (ssl-peer-certificate (ssl-stream-handle tls)))
+           ;; answer, so the client does not close first (a reset on Windows)
+           (write-byte 2 tls)
+           (force-output tls)))
+       (lambda (tls)
+         (write-byte 1 tls)
+         (force-output tls)
+         (read-byte tls)
+         (multiple-value-list (ssl-peer-certificate (ssl-stream-handle tls)))))
+    (destructuring-bind (der verified) client
+      (ok (typep der '(simple-array (unsigned-byte 8) (*))) "the server's DER")
+      (ok (and (> (length der) 100) (= #x30 (aref der 0))) "a DER SEQUENCE")
+      (ok (search (%bytes "localhost") der) "subject CN in it")
+      (ng verified "self-signed, not verified against a CA"))
+    (ok (equal '(nil nil) server) "no client certificate: NIL, NIL")))
