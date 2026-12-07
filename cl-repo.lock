@@ -27,4 +27,4 @@
 ;;; the project files this lock was resolved from
 (:inputs
  (("cl-stack-ssl.asd"
-   "sha256:c8ed661839a168a5ce86a247fea1482b65a9e057b6ea99d7504cb40cdceff831")))
+   "sha256:c0b077b0de649009d648de5953bb39a3319d6eceb53cb9bf571d428a7065fb11")))

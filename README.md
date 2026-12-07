@@ -100,6 +100,7 @@ The foreign functions are defined here, so callers use no cl+ssl internals.
 | `ssl-get-error`, `ssl-error-name` | `SSL_get_error`, code → `:want-read` … |
 | `ssl-pending`, `ssl-set-mode`, `ssl-shutdown`, `ssl-free` | `SSL_pending`, `SSL_set_mode`, `SSL_shutdown`, `SSL_free` |
 | `ssl-error-queue`, `signal-ssl-io-error` → `ssl-io-error` | drain `ERR_get_error` |
+| `ssl-peer-certificate` (3.5.9.10) → DER octets or NIL, verified-p | `SSL_get1_peer_certificate`, `i2d_X509`, `SSL_get_verify_result` |
 
 None of them locks: OpenSSL allows one thread at a time in an SSL object.
 `ssl-stream-handle` reads cl+ssl's `ssl-stream-handle` slot accessor, the one
