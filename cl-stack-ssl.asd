@@ -1,7 +1,7 @@
 (defsystem "cl-stack-ssl"
   :version "3.5.9.10"
   :description "OpenSSL native overlays for cl-stack; depends on stock cl+ssl"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   ;; cl-stack-ssl/paths must load before cl+ssl: it tells cl+ssl which OpenSSL to open
   :depends-on ("cffi" "cl-stack-ssl/paths" "cl+ssl")
