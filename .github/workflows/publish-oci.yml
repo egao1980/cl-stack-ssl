@@ -76,6 +76,11 @@ jobs:
             # Routed by the route job; dispatch with macos_runner=self-hosted
             # to wait for the Mac, hosted to skip it.
             runner: macos-latest
+          # Intel Macs and Rosetta Lisps (#31): x86_64 cross build on the
+          # same arm64 runners (TARGET_ARCH below).
+          - os: darwin
+            arch: amd64
+            runner: macos-latest
           # Hosted — self-hosted [overlay] runner is often offline; overlay-ci.md default.
           - os: windows
             arch: amd64
@@ -103,6 +108,7 @@ jobs:
         if: matrix.os != 'windows'
         env:
           OPENSSL_VERSION: ${{ needs.resolve-version.outputs.openssl }}
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           chmod +x scripts/build-openssl.sh
           ./scripts/build-openssl.sh
