@@ -151,13 +151,17 @@ returned on SSL, with SSL_get_error's CODE, draining the error queue into it."
 
 (deftype octets () '(simple-array (unsigned-byte 8) (*)))
 
-(defun %io (fn ssl buffer start end)
+(defun %io (fn ssl buffer start end &key (clear-errors t))
+  "Call FN on SSL and a pointer to BUFFER[START,END) and its length.
+CLEAR-ERRORS: empty the thread's error queue first, as SSL_get_error needs
+for an SSL call; NIL for a BIO call, which must keep the queue an earlier
+SSL call left (#54)."
   (declare (type octets buffer))
   (let ((end (or end (length buffer))))
     (assert (<= 0 start end (length buffer)) (start end)
             "~a..~a is not a range of a ~a-octet buffer" start end (length buffer))
-    ;; SSL_get_error reads the thread's queue: start the call with it empty
-    (%err-clear-error)
+    (when clear-errors
+      (%err-clear-error))
     (cffi:with-pointer-to-vector-data (ptr buffer)
       (funcall fn ssl (cffi:inc-pointer ptr start) (- end start)))))
 

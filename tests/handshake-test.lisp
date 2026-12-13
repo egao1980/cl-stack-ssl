@@ -202,3 +202,37 @@
              (usocket:socket-close listener)
              (ok (equal "ping" server-result))))
       (cl+ssl:ssl-ctx-free ctx))))
+
+(deftest bio-calls-keep-the-error-queue
+  ;; #54: a memory-BIO driver flushes the alert, then asks SSL_get_error.
+  ;; BIO-READ / BIO-WRITE must not clear the error queue in between.
+  (let ((ctx (%trusting-context)))
+    (unwind-protect
+         (let ((ssl (ssl-new ctx))
+               (rbio (make-memory-bio))
+               (wbio (make-memory-bio))
+               (buf (make-array 4096 :element-type '(unsigned-byte 8))))
+           (unwind-protect
+                (flet ((flush ()
+                         (loop for n = (bio-read wbio buf)
+                               while (plusp n))))
+                  (ssl-set-bio ssl rbio wbio)
+                  (ssl-set-connect-state ssl)
+                  (let ((ret (ssl-connect ssl)))
+                    (flush)
+                    (ok (eq :want-read (ssl-error-name (ssl-get-error ssl ret)))
+                        "ClientHello out, waits for the server"))
+                  ;; a plain-HTTP peer answers the ClientHello
+                  (bio-write rbio (%bytes (format nil "HTTP/1.1 400 Bad Request~c~c~c~c"
+                                                  #\Return #\Newline #\Return #\Newline)))
+                  (let ((ret (ssl-connect ssl)))
+                    (ok (not (eql 1 ret)) "handshake fails")
+                    (flush)
+                    (ok (eq :ssl (ssl-error-name (ssl-get-error ssl ret)))
+                        "SSL_get_error after the flush: SSL")
+                    (let ((e (handler-case (signal-ssl-io-error ssl ret :operation "SSL_connect")
+                               (ssl-io-error (e) e))))
+                      (ok (eq :ssl (ssl-error-name (ssl-io-error-code e))))
+                      (ok (ssl-io-error-queue e) "the queue reaches the condition"))))
+             (ssl-free ssl)))
+      (cl+ssl:ssl-ctx-free ctx))))
