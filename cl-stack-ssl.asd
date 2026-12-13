@@ -1,5 +1,5 @@
 (defsystem "cl-stack-ssl"
-  :version "3.5.9.12"
+  :version "3.5.9.13"
   :description "OpenSSL native overlays for cl-stack; depends on stock cl+ssl"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -55,7 +55,8 @@
                (:file "image-test")
                (:file "ssl-io-test")
                (:file "tls-defaults-test")
-               (:file "encoder-test"))
+               (:file "encoder-test")
+               (:file "reload-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))

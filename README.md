@@ -63,9 +63,21 @@ global `SSL_CTX`, `SSL_METHOD` and BIO method, and the trust-store state. These
 are pointers and files of the building process. When the image starts,
 `restore-ssl-state` initializes a new context and installs the trust store
 again. Earlier versions saved the old context, and the first handshake in a
-built executable faulted inside libssl (#23). Do not call `cl+ssl:reload` at
-startup: it reopens OpenSSL through cl+ssl's own search, which on macOS finds
-Homebrew's OpenSSL 4 instead of the overlay.
+built executable faulted inside libssl (#23).
+
+**`cl+ssl:reload`** is safe since 3.5.9.13 (#38). `cl-stack-ssl/paths` opens the
+overlay's libcrypto and libssl by absolute path and tells cl+ssl they are
+loaded (`:cl+ssl-foreign-libs-already-loaded`), so a reload never closes and
+reopens them. Before, a reload on macOS reopened libssl after the system
+LibreSSL that Security.framework loads, SBCL re-linked cl+ssl's functions to
+LibreSSL, and `SSL_CTX_new` faulted. A reload drops cl+ssl's global context:
+call `(cl-stack-ssl:restore-ssl-state)` after it to get the trust store and
+TLS defaults back.
+
+CCL saved images on macOS work since 3.5.9.13. CCL reopens a saved image's
+libraries newest first, so Security.framework (and its LibreSSL) came back
+before the overlay and OpenSSL calls went to LibreSSL. A dump hook now reopens
+the overlay's libraries just before the save, which makes them the newest.
 
 Since 3.5.9.11 an image whose libssl / libcrypto are closed at start (a program
 that closes its foreign libraries before the dump and never uses TLS) starts

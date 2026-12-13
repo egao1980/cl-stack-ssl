@@ -12,10 +12,16 @@
 ;;;
 ;;; FORGET-SSL-STATE runs before the image is saved; RESTORE-SSL-STATE runs when
 ;;; it starts and installs the trust store on a new global SSL_CTX, as loading
-;;; the system does. Not cl+ssl:reload: it reopens the libraries through
-;;; cl+ssl's own search, which on macOS takes Homebrew's OpenSSL (4, missing
-;;; functions cl+ssl calls) instead of the overlay, and the next call through
-;;; the new TLS_method jumps to garbage.
+;;; the system does. The Lisp reopens the overlay libraries itself, by the
+;;; absolute paths cl-stack-ssl/paths opened them with. cl+ssl:reload leaves
+;;; them alone (paths.lisp, #38) and only drops cl+ssl's globals.
+
+;;; cl+ssl:reload closes and reopens libssl / libcrypto unless this feature is
+;;; set. On macOS the reopen made SBCL bind cl+ssl's functions to the system
+;;; LibreSSL that Security.framework loads, and SSL_CTX_new faulted (#38).
+;;; cl+ssl has opened its libraries by now (the overlay's, opened by
+;;; cl-stack-ssl/paths, or the ones its own search found): keep them open.
+(pushnew :cl+ssl-foreign-libs-already-loaded *features*)
 
 (defun forget-ssl-state ()
   "Drop the foreign pointers and trust-store settings of this process: cl+ssl's
@@ -32,11 +38,16 @@ initializes cl+ssl from scratch."
   nil)
 
 (defun %openssl-loaded-p ()
-  "True when libcrypto and libssl are open in this process (#25)."
-  (and (or (cffi:foreign-symbol-pointer "OpenSSL_version_num")
-           (cffi:foreign-symbol-pointer "SSLeay"))
-       (cffi:foreign-symbol-pointer "SSL_CTX_new")
-       t))
+  "True when libcrypto and libssl are open in this process (#25): the overlay's
+CFFI records when this package opened them, else their symbols resolve. A
+symbol alone is not enough with the overlay: CCL reopens every library it saw,
+and on macOS the system LibreSSL answers to the same names."
+  (if (cl-stack-ssl/paths:overlay-libraries)
+      (cl-stack-ssl/paths:overlay-libraries-open-p)
+      (and (or (cffi:foreign-symbol-pointer "OpenSSL_version_num")
+               (cffi:foreign-symbol-pointer "SSLeay"))
+           (cffi:foreign-symbol-pointer "SSL_CTX_new")
+           t)))
 
 (defun restore-ssl-state ()
   "When a saved image starts: forget what the saving process left (in case no
@@ -62,4 +73,5 @@ error in either step is a warning: SBCL exits on an init-hook error."
 #-sbcl
 (progn
   (uiop:register-image-dump-hook 'forget-ssl-state)
+  #+ccl (uiop:register-image-dump-hook 'cl-stack-ssl/paths:reopen-overlay-libraries)
   (uiop:register-image-restore-hook 'restore-ssl-state nil))
