@@ -69,3 +69,20 @@ MAKE-CONTEXT-ARGS applied; the server thread keeps the process default."
         (ok (string-equal "X25519" (getf client :group)) ":groups sets the key shares"))
       (ok (signals (apply-tls-defaults :context ctx :groups "no-such-group")
                    'tls-defaults-error)))))
+
+(deftest current-global-context-follows-with-global-context
+  (cl+ssl:ensure-initialized)
+  (let ((default (current-global-context)))
+    (ok (cffi:pointerp default) "the process default once cl+ssl is initialized")
+    (with-client-context ()
+      (let ((ctx (current-global-context)))
+        (ok (and ctx (not (cffi:pointer-eq ctx default))) "WITH-GLOBAL-CONTEXT's context")
+        (testing "another thread sees the default until it binds the context"
+          (let ((seen (bt2:join-thread
+                       (bt2:make-thread
+                        (lambda ()
+                          (list (current-global-context)
+                                (cl+ssl:with-global-context (ctx) (current-global-context))))))))
+            (ok (cffi:pointer-eq default (first seen)))
+            (ok (cffi:pointer-eq ctx (second seen)))))))
+    (ok (cffi:pointer-eq default (current-global-context)) "the default again outside")))

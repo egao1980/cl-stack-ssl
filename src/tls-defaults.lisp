@@ -103,6 +103,13 @@ TLS-DEFAULTS-ERROR when OpenSSL rejects a value."
   (let ((p (%ssl-get0-group-name ssl)))
     (unless (cffi:null-pointer-p p) (cffi:foreign-string-to-lisp p))))
 
+(defun current-global-context ()
+  "The SSL_CTX cl+ssl uses in this thread now: the one CL+SSL:WITH-GLOBAL-CONTEXT
+binds, else the process default (NIL before cl+ssl is initialized). Code that
+hands TLS work to another thread passes it there and binds it again with
+WITH-GLOBAL-CONTEXT (#45)."
+  cl+ssl::*ssl-global-context*)
+
 (defun %auto-apply-tls-defaults ()
   (when (and *tls-defaults* (not (%env "CL_STACK_SSL_NO_TLS_DEFAULTS")))
     (apply-tls-defaults)))
