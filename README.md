@@ -113,6 +113,15 @@ cl+ssl internal used (cl+ssl exports no accessor for it). Loading the system
 runs `check-ssl-io-surface`, which fails with a message naming anything missing:
 that accessor or one of the OpenSSL functions.
 
+## Calling OpenSSL encoders over CFFI
+
+`OSSL_ENCODER_CTX_new_for_pkey` keeps its output type and structure strings
+by pointer. Pass foreign strings that live as long as the context
+(`cffi:with-foreign-strings` around the whole use), not `:string` arguments,
+which CFFI frees when the call returns: the context then matches nothing and
+`OSSL_ENCODER_to_bio` fails with an empty error queue (#36). The PKCS#8
+structure is named `"PrivateKeyInfo"`. `tests/encoder-test.lisp` shows it.
+
 ## TLS defaults (3.5.9.9)
 
 Loading the system sets these on cl+ssl's global SSL_CTX (reasons and
