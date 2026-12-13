@@ -74,6 +74,11 @@ LibreSSL, and `SSL_CTX_new` faulted. A reload drops cl+ssl's global context:
 call `(cl-stack-ssl:restore-ssl-state)` after it to get the trust store and
 TLS defaults back.
 
+CCL saved images on macOS work since 3.5.9.13. CCL reopens a saved image's
+libraries newest first, so Security.framework (and its LibreSSL) came back
+before the overlay and OpenSSL calls went to LibreSSL. A dump hook now reopens
+the overlay's libraries just before the save, which makes them the newest.
+
 Since 3.5.9.11 an image whose libssl / libcrypto are closed at start (a program
 that closes its foreign libraries before the dump and never uses TLS) starts
 fine: `restore-ssl-state` skips the trust store and TLS defaults, and
