@@ -48,7 +48,7 @@
   :components ((:file "paths")))
 
 (defsystem "cl-stack-ssl/tests"
-  :depends-on ("cl-stack-ssl" "rove" "usocket" "bordeaux-threads")
+  :depends-on ("cl-stack-ssl" "rove" "usocket" "bordeaux-threads" "trivial-gray-streams")
   :pathname "tests"
   :serial t
   :components ((:file "package")
@@ -58,7 +58,8 @@
                (:file "handshake-test")
                (:file "tls-defaults-test")
                (:file "encoder-test")
-               (:file "reload-test"))
+               (:file "reload-test")
+               (:file "lisp-bio-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))
