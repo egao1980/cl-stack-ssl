@@ -1,0 +1,69 @@
+(in-package #:cl-stack-ssl/tests)
+
+;;; cl+ssl:reload (#38). It used to close and reopen libssl. On macOS the
+;;; system LibreSSL (loaded by Security.framework for the trust store) then
+;;; came first in SBCL's re-link, cl+ssl's libssl functions bound to it and
+;;; SSL_CTX_new faulted. The bundled OpenSSL must stay bound after a reload.
+
+(defun %openssl-version-string ()
+  (cffi:foreign-funcall "OpenSSL_version" :int 0 :string))
+
+(defun %bundled-version-p (string)
+  (eql 0 (search (format nil "OpenSSL ~a " +openssl-version+) string)))
+
+(deftest reload-keeps-the-bundled-openssl
+  (unwind-protect
+       (progn
+         (cl+ssl:reload)
+         (cl+ssl:reload)
+         (ok (%bundled-version-p (%openssl-version-string))
+             (format nil "libcrypto after reload: ~a" (%openssl-version-string)))
+         (let ((client (%call-with-tls-pair #'%negotiated #'%negotiated)))
+           (ok (equal "TLSv1.3" (getf client :version))
+               (format nil "a handshake after reload: ~s" client))
+           (ok (equal "X25519MLKEM768" (getf client :group))
+               "OpenSSL 3.5's hybrid key share: libssl is the bundled one")))
+    (restore-ssl-state)))
+
+;;; The saved image calls cl+ssl:reload when it starts, as cl+ssl's manual
+;;; says to.
+
+(defun %reload-in-saved-image-script (exe)
+  "Child script: load cl-stack-ssl, save EXE whose entry point calls
+cl+ssl:reload, makes an SSL object and prints the OpenSSL version."
+  (let ((registry (with-standard-io-syntax
+                      (prin1-to-string
+                       `(:source-registry
+                         ,@(mapcar (lambda (d) (list :directory d)) (%loaded-system-directories))
+                         :ignore-inherited-configuration)))))
+    (format nil "(require :asdf)
+(asdf:initialize-source-registry '~a)
+(let ((*standard-output* *error-output*))
+  (asdf:load-system \"cl-stack-ssl\"))
+(defun probe-main ()
+  (format t \"~~a~~%\"
+          (handler-case
+              (progn
+                (cl+ssl:reload)
+                (cl+ssl:ensure-initialized)
+                (let ((ssl (cl+ssl::ssl-new cl+ssl::*ssl-global-context*)))
+                  (if (cffi:null-pointer-p ssl)
+                      \"ssl-new returned null\"
+                      (progn (cl+ssl::ssl-free ssl)
+                             (cffi:foreign-funcall \"OpenSSL_version\" :int 0 :string)))))
+            (error (e) (format nil \"error: ~~a\" e))))
+  (finish-output)
+  (uiop:quit 0))
+(setf uiop:*image-entry-point* 'probe-main)
+(uiop:dump-image ~s :executable t)
+"
+            registry (uiop:native-namestring exe))))
+
+(deftest reload-in-a-saved-image
+  #-sbcl (skip "the saved-image test starts its child with SBCL")
+  #+sbcl
+  (multiple-value-bind (saved log run run-err) (%run-saved-image #'%reload-in-saved-image-script)
+    (ok saved (format nil "the child saved an executable (~a)" log))
+    (when saved
+      (ok (%bundled-version-p run)
+          (format nil "reload in the saved image keeps the bundled OpenSSL: ~a~a" run run-err)))))
