@@ -8,22 +8,28 @@
 (defun %openssl-version-string ()
   (cffi:foreign-funcall "OpenSSL_version" :int 0 :string))
 
-(defun %bundled-version-p (string)
-  (eql 0 (search (format nil "OpenSSL ~a " +openssl-version+) string)))
+(defun %expected-version-p (string before)
+  "STRING is BEFORE, the OpenSSL this process loaded, and the overlay's release
+when the overlay is in use (a checkout without built libraries uses the
+system's)."
+  (and (equal string before)
+       (or (null (cl-stack-ssl/paths:overlay-libraries))
+           (eql 0 (search (format nil "OpenSSL ~a " +openssl-version+) string)))))
 
 (deftest reload-keeps-the-bundled-openssl
-  (unwind-protect
-       (progn
-         (cl+ssl:reload)
-         (cl+ssl:reload)
-         (ok (%bundled-version-p (%openssl-version-string))
-             (format nil "libcrypto after reload: ~a" (%openssl-version-string)))
-         (let ((client (%call-with-tls-pair #'%negotiated #'%negotiated)))
-           (ok (equal "TLSv1.3" (getf client :version))
-               (format nil "a handshake after reload: ~s" client))
-           (ok (equal "X25519MLKEM768" (getf client :group))
-               "OpenSSL 3.5's hybrid key share: libssl is the bundled one")))
-    (restore-ssl-state)))
+  (let ((before (%openssl-version-string)))
+    (unwind-protect
+         (progn
+           (cl+ssl:reload)
+           (cl+ssl:reload)
+           (ok (%expected-version-p (%openssl-version-string) before)
+               (format nil "libcrypto after reload: ~a (before: ~a)" (%openssl-version-string) before))
+           (let ((client (%call-with-tls-pair #'%negotiated #'%negotiated)))
+             (ok (equal "TLSv1.3" (getf client :version))
+                 (format nil "a handshake after reload: ~s" client))
+             (ok (equal "X25519MLKEM768" (getf client :group))
+                 "OpenSSL 3.5's hybrid key share: libssl is OpenSSL, not LibreSSL")))
+      (restore-ssl-state))))
 
 ;;; The saved image calls cl+ssl:reload when it starts, as cl+ssl's manual
 ;;; says to.
@@ -65,5 +71,5 @@ cl+ssl:reload, makes an SSL object and prints the OpenSSL version."
   (multiple-value-bind (saved log run run-err) (%run-saved-image #'%reload-in-saved-image-script)
     (ok saved (format nil "the child saved an executable (~a)" log))
     (when saved
-      (ok (%bundled-version-p run)
-          (format nil "reload in the saved image keeps the bundled OpenSSL: ~a~a" run run-err)))))
+      (ok (%expected-version-p run (%openssl-version-string))
+          (format nil "reload in the saved image keeps the OpenSSL it loaded: ~a~a" run run-err)))))
