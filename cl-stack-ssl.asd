@@ -1,5 +1,5 @@
 (defsystem "cl-stack-ssl"
-  :version "3.5.9.11"
+  :version "3.5.9.12"
   :description "OpenSSL native overlays for cl-stack; depends on stock cl+ssl"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -31,6 +31,10 @@
       :layers ((:role "native-library"
                 :files (("lib/darwin-arm64/libssl.dylib" . "libssl.dylib")
                         ("lib/darwin-arm64/libcrypto.dylib" . "libcrypto.dylib")))))
+     (:platform (:os "darwin" :arch "amd64")
+      :layers ((:role "native-library"
+                :files (("lib/darwin-amd64/libssl.dylib" . "libssl.dylib")
+                        ("lib/darwin-amd64/libcrypto.dylib" . "libcrypto.dylib")))))
      (:platform (:os "windows" :arch "amd64")
       :layers ((:role "native-library"
                 :files (("lib/windows-amd64/libssl-3-x64.dll" . "libssl-3-x64.dll")

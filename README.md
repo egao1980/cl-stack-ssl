@@ -151,6 +151,7 @@ Also: `ssl-ctx-min-proto-version`, `ssl-ctx-set-max-proto-version`,
 
 ```bash
 ./scripts/build-openssl.sh          # OPENSSL_VERSION=3.5.9 by default
+TARGET_ARCH=amd64 ./scripts/build-openssl.sh   # macOS: x86_64 build on an arm64 Mac
 # → lib/<os>-<arch>/libssl.* libcrypto.* (+ versioned sonames / Windows DLLs)
 ```
 
@@ -163,6 +164,7 @@ Tag `v<openssl-ver>` or `workflow_dispatch` → `.github/workflows/publish-oci.y
 | `linux/amd64` | `ubuntu-latest` |
 | `linux/arm64` | `ubuntu-24.04-arm` |
 | `darwin/arm64` | `macos-latest` |
+| `darwin/amd64` | `macos-latest`, cross build (`TARGET_ARCH=amd64`): Intel Macs, Rosetta Lisps (3.5.9.12) |
 | `windows/amd64` | `windows-latest` |
 
 Windows build: `scripts/build-openssl.ps1` (VS Build Tools + Strawberry Perl via `winget` in CI).
