@@ -78,6 +78,9 @@ CCL saved images on macOS work since 3.5.9.13. CCL reopens a saved image's
 libraries newest first, so Security.framework (and its LibreSSL) came back
 before the overlay and OpenSSL calls went to LibreSSL. A dump hook now reopens
 the overlay's libraries just before the save, which makes them the newest.
+Since 3.5.9.18 a second dump hook puts whatever libssl / libcrypto cl+ssl
+opened (the overlay, or a system OpenSSL in a checkout with no `lib/`) first
+in CCL's list, without closing them (#50).
 
 Since 3.5.9.11 an image whose libssl / libcrypto are closed at start (a program
 that closes its foreign libraries before the dump and never uses TLS) starts

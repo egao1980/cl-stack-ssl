@@ -64,6 +64,32 @@ error in either step is a warning: SBCL exits on an init-hook error."
         (error (c)
           (warn "cl-stack-ssl: ~(~a~) failed when the image started: ~a" step c))))))
 
+;;; CCL reopens a saved image's libraries newest first, and a symbol binds to
+;;; the first library loaded that has it. Security.framework, opened after
+;;; libssl / libcrypto for the trust store, brings in the system LibreSSL, so
+;;; the restored image bound cl+ssl to LibreSSL and faulted at start (#50).
+;;; REOPEN-OVERLAY-LIBRARIES (#38) covers only the overlay; this covers any
+;;; OpenSSL cl+ssl opened (Homebrew, a checkout without lib/), with no
+;;; dlclose: Homebrew's OpenSSL 4 crashes the dump when closed.
+#+ccl
+(defun %openssl-libraries-first ()
+  "Move the libssl / libcrypto cl+ssl opened to the front of CCL's list of
+open libraries, so a saved image reopens them before anything else."
+  (let* ((paths (loop for lib in (cffi:list-foreign-libraries :loaded-only t)
+                      for path = (cffi:foreign-library-pathname lib)
+                      for file = (and path (file-namestring path))
+                      when (and file (or (eql 0 (search "libssl" file))
+                                         (eql 0 (search "libcrypto" file))))
+                        collect (namestring path)))
+         (mine (remove-if-not (lambda (shlib)
+                                (member (ccl::shlib.pathname shlib) paths :test #'equal))
+                              ccl::*shared-libraries*)))
+    (when mine
+      (setf ccl::*shared-libraries*
+            (append mine (remove-if (lambda (shlib) (member shlib mine))
+                                    ccl::*shared-libraries*))))
+    nil))
+
 ;;; uiop:dump-image saves through save-lisp-and-die on SBCL, so SBCL's own
 ;;; hooks cover both ways to save; the UIOP hooks serve the other Lisps.
 #+sbcl
@@ -74,4 +100,5 @@ error in either step is a warning: SBCL exits on an init-hook error."
 (progn
   (uiop:register-image-dump-hook 'forget-ssl-state)
   #+ccl (uiop:register-image-dump-hook 'cl-stack-ssl/paths:reopen-overlay-libraries)
+  #+ccl (uiop:register-image-dump-hook '%openssl-libraries-first)
   (uiop:register-image-restore-hook 'restore-ssl-state nil))
