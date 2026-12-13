@@ -168,6 +168,11 @@ What a connection got (`ssl` from `ssl-stream-handle`):
 Also: `ssl-ctx-min-proto-version`, `ssl-ctx-set-max-proto-version`,
 `ssl-ctx-cipher-names`; a rejected value signals `tls-defaults-error`.
 
+`(cl-stack-ssl:current-global-context)` (3.5.9.14) is the `SSL_CTX` cl+ssl uses
+in this thread: the one `cl+ssl:with-global-context` binds, else the process
+default. To run TLS on another thread with the caller's context, pass it over
+and bind it there with `with-global-context`.
+
 ## Build natives locally
 
 ```bash

@@ -54,4 +54,5 @@
            #:ssl-ctx-cipher-names
            #:ssl-version-name
            #:ssl-cipher-name
-           #:ssl-group-name))
+           #:ssl-group-name
+           #:current-global-context))
