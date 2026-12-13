@@ -169,12 +169,14 @@
                                         do (write-sequence buf sock :end n))
                                   (finish-output sock))
                                 (fill-in ()
-                                  ;; one octet blocks until the peer answers, then the rest
+                                  ;; one octet blocks until the peer answers, then the rest.
+                                  ;; CCL's LISTEN is true at end of file (#50): stop on EOF too
                                   (let ((first (read-byte sock)))
                                     (setf (aref buf 0) first)
                                     (let ((n (1+ (loop for i from 1 below (length buf)
-                                                       while (listen sock)
-                                                       do (setf (aref buf i) (read-byte sock))
+                                                       for octet = (and (listen sock) (read-byte sock nil nil))
+                                                       while octet
+                                                       do (setf (aref buf i) octet)
                                                        count t))))
                                       (bio-write rbio buf :end n))))
                                 (drive (fn)
