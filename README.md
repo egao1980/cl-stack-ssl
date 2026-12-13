@@ -152,10 +152,15 @@ itself (TLS inside an https proxy tunnel). Read and write with `ssl-read` /
 |--|--|
 | `ssl-new` (context), `ssl-set-connect-state`, `ssl-connect` | `SSL_new`, `SSL_set_connect_state`, `SSL_connect` (error queue cleared first) |
 | `ssl-set-fd`, `ssl-set-bio` | `SSL_set_fd`, `SSL_set_bio` (the SSL* owns the BIOs) |
-| `make-memory-bio`, `bio-read`, `bio-write`, `bio-pending`, `bio-free` | `BIO_new(BIO_s_mem)`, `BIO_read`, `BIO_write`, `BIO_ctrl_pending`, `BIO_free` |
+| `make-memory-bio`, `bio-read`, `bio-write`, `bio-pending`, `bio-free` | `BIO_new(BIO_s_mem)`, `BIO_read`, `BIO_write`, `BIO_ctrl_pending`, `BIO_free` (BIO calls keep the error queue, 3.5.9.17) |
 | `ssl-set-hostname`, `ssl-set-alpn-protocols`, `ssl-selected-alpn-protocol` | SNI, `SSL_set_alpn_protos`, `SSL_get0_alpn_selected` |
 | `ssl-verify-result`, `verify-error-string` | `SSL_get_verify_result`, `X509_verify_cert_error_string` |
 | `ssl-verify-peer` (ssl hostname `:mode`) → T or `ssl-verify-error` (`-hostname`, `-code`, `-reason`) | cl+ssl's client check: certificate present (`:required`), verify result, `cl+ssl:verify-hostname` |
+
+On memory BIOs, flush the write BIO after each `ssl-connect` (a failed
+handshake leaves an alert there), then ask `ssl-get-error`: `bio-read` and
+`bio-write` leave the error queue alone, so `signal-ssl-io-error` still gets
+the reason (`wrong version number` from a non-TLS peer).
 
 ## Calling OpenSSL encoders over CFFI
 
