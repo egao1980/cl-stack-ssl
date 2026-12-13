@@ -22,6 +22,7 @@
            #:ssl-shutdown
            #:ssl-free
            #:ssl-peer-certificate
+           #:cl+ssl-error
            #:ssl-error-name
            #:ssl-error-queue
            #:ssl-io-error
