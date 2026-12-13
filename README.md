@@ -125,6 +125,37 @@ cl+ssl internal used (cl+ssl exports no accessor for it). Loading the system
 runs `check-ssl-io-surface`, which fails with a message naming anything missing:
 that accessor or one of the OpenSSL functions.
 
+## Client handshake surface (3.5.9.15)
+
+A caller that makes and drives its own client SSL*, with no cl+ssl stream:
+on a socket descriptor, or on two memory BIOs whose ciphertext it carries
+itself (TLS inside an https proxy tunnel). Read and write with `ssl-read` /
+`ssl-write` above.
+
+```lisp
+(let ((ssl (cl-stack-ssl:ssl-new (cl-stack-ssl:current-global-context))))
+  (cl-stack-ssl:ssl-set-fd ssl fd)                  ; or ssl-set-bio + make-memory-bio
+  (cl-stack-ssl:ssl-set-hostname ssl "example.org")  ; SNI
+  (cl-stack-ssl:ssl-set-alpn-protocols ssl '("h2" "http/1.1"))
+  (cl-stack-ssl:ssl-set-connect-state ssl)
+  (loop for ret = (cl-stack-ssl:ssl-connect ssl)
+        until (= ret 1)
+        do (case (cl-stack-ssl:ssl-error-name (cl-stack-ssl:ssl-get-error ssl ret))
+             ((:want-read :want-write) …)            ; wait for the fd
+             (t (cl-stack-ssl:signal-ssl-io-error ssl ret :operation "SSL_connect"))))
+  (cl-stack-ssl:ssl-verify-peer ssl "example.org")   ; or ssl-verify-error
+  (cl-stack-ssl:ssl-selected-alpn-protocol ssl))     ; → "h2" or NIL
+```
+
+| Function | OpenSSL |
+|--|--|
+| `ssl-new` (context), `ssl-set-connect-state`, `ssl-connect` | `SSL_new`, `SSL_set_connect_state`, `SSL_connect` (error queue cleared first) |
+| `ssl-set-fd`, `ssl-set-bio` | `SSL_set_fd`, `SSL_set_bio` (the SSL* owns the BIOs) |
+| `make-memory-bio`, `bio-read`, `bio-write`, `bio-pending`, `bio-free` | `BIO_new(BIO_s_mem)`, `BIO_read`, `BIO_write`, `BIO_ctrl_pending`, `BIO_free` |
+| `ssl-set-hostname`, `ssl-set-alpn-protocols`, `ssl-selected-alpn-protocol` | SNI, `SSL_set_alpn_protos`, `SSL_get0_alpn_selected` |
+| `ssl-verify-result`, `verify-error-string` | `SSL_get_verify_result`, `X509_verify_cert_error_string` |
+| `ssl-verify-peer` (ssl hostname `:mode`) → T or `ssl-verify-error` (`-hostname`, `-code`, `-reason`) | cl+ssl's client check: certificate present (`:required`), verify result, `cl+ssl:verify-hostname` |
+
 ## Calling OpenSSL encoders over CFFI
 
 `OSSL_ENCODER_CTX_new_for_pkey` keeps its output type and structure strings

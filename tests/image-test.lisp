@@ -6,17 +6,13 @@
 (defun %usable-global-ctx-p ()
   "An SSL object can be made on cl+ssl's global SSL_CTX."
   (cl+ssl:ensure-initialized)
-  (let ((ssl (cl+ssl::ssl-new cl+ssl::*ssl-global-context*)))
-    (unless (cffi:null-pointer-p ssl)
-      (cl+ssl::ssl-free ssl)
-      t)))
+  (handler-case (progn (ssl-free (ssl-new (current-global-context))) t)
+    (ssl-io-error () nil)))
 
 (deftest forget-ssl-state-drops-the-pointers
   (cl+ssl:ensure-initialized)
   (forget-ssl-state)
-  (ok (null cl+ssl::*ssl-global-context*))
-  (ok (null cl+ssl::*ssl-global-method*))
-  (ok (null cl+ssl::*bio-lisp-method*))
+  (ok (null (current-global-context)))
   (ok (null *system-cert-store*))
   (ok (null cl-stack-ssl::*exported-pem-path*))
   (testing "restoring gives a working context with the trust store"
@@ -52,11 +48,9 @@ package's symbols would not be the ones meant."
           (handler-case
               (progn
                 (cl+ssl:ensure-initialized)
-                (let ((ssl (cl+ssl::ssl-new cl+ssl::*ssl-global-context*)))
-                  (if (cffi:null-pointer-p ssl)
-                      \"ssl-new returned null\"
-                      (progn (cl+ssl::ssl-free ssl)
-                             (if cl-stack-ssl:*system-cert-store* \"ok\" \"no trust store\")))))
+                (cl-stack-ssl:ssl-free
+                 (cl-stack-ssl:ssl-new (cl-stack-ssl:current-global-context)))
+                (if cl-stack-ssl:*system-cert-store* \"ok\" \"no trust store\"))
             (error (e) (format nil \"error: ~~a\" e))))
   (finish-output)
   (uiop:quit 0))

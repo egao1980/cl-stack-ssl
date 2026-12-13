@@ -41,6 +41,27 @@
            #:+ssl-error-want-accept+
            #:+ssl-mode-enable-partial-write+
            #:+ssl-mode-accept-moving-write-buffer+
+           ;; Client handshake surface (src/handshake.lisp)
+           #:ssl-new
+           #:ssl-set-fd
+           #:ssl-set-bio
+           #:ssl-set-connect-state
+           #:ssl-connect
+           #:ssl-set-hostname
+           #:ssl-set-alpn-protocols
+           #:ssl-selected-alpn-protocol
+           #:make-memory-bio
+           #:bio-free
+           #:bio-read
+           #:bio-write
+           #:bio-pending
+           #:ssl-verify-result
+           #:verify-error-string
+           #:ssl-verify-peer
+           #:ssl-verify-error
+           #:ssl-verify-error-hostname
+           #:ssl-verify-error-code
+           #:ssl-verify-error-reason
            ;; TLS defaults (src/tls-defaults.lisp)
            #:*tls-defaults*
            #:+tls1-2-version+
