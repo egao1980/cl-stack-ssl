@@ -65,6 +65,17 @@ package's symbols would not be the ones meant."
 "
             registry (uiop:native-namestring exe))))
 
+(defun %child-lisp-command (script)
+  "The command that runs SCRIPT in a new process of this Lisp, or NIL."
+  #+sbcl (list (uiop:native-namestring sb-ext:*runtime-pathname*)
+               "--core" (uiop:native-namestring sb-ext:*core-pathname*)
+               "--noinform" "--non-interactive"
+               "--no-sysinit" "--no-userinit"
+               "--load" (uiop:native-namestring script))
+  #+ccl (list (first (uiop:raw-command-line-arguments))
+              "--no-init" "--batch" "--load" (uiop:native-namestring script))
+  #-(or sbcl ccl) (progn script nil))
+
 (defun %run-saved-image (script-text-fn)
   "Write the child's script (SCRIPT-TEXT-FN of the executable path), run it to
 save an executable, run that. Returns (values saved-p child-log run-output
@@ -79,11 +90,7 @@ run-error-output). Deletes the executable."
         (write-string (funcall script-text-fn exe) s))
       (unwind-protect
            (multiple-value-bind (out err code)
-               (uiop:run-program (list (uiop:native-namestring sb-ext:*runtime-pathname*)
-                                       "--core" (uiop:native-namestring sb-ext:*core-pathname*)
-                                       "--noinform" "--non-interactive"
-                                       "--no-sysinit" "--no-userinit"
-                                       "--load" (uiop:native-namestring script))
+               (uiop:run-program (%child-lisp-command script)
                                  :output :string :error-output :string :ignore-error-status t)
              (declare (ignore out))
              (let ((saved (and (eql 0 code) (probe-file exe) t))
@@ -100,8 +107,8 @@ run-error-output). Deletes the executable."
         (uiop:delete-file-if-exists exe)))))
 
 (deftest saved-image-makes-ssl-objects
-  #-sbcl (skip "the saved-image test starts its child with SBCL")
-  #+sbcl
+  #-(or sbcl ccl) (skip "the saved-image test starts its child with SBCL or CCL")
+  #+(or sbcl ccl)
   (multiple-value-bind (saved log run run-err) (%run-saved-image #'%saved-image-script)
     (ok saved (format nil "the child saved an executable (~a)" log))
     (when saved
@@ -136,8 +143,8 @@ entry point prints whether a trust store was installed."
             registry (uiop:native-namestring exe))))
 
 (deftest saved-image-starts-without-libcrypto
-  #-sbcl (skip "the saved-image test starts its child with SBCL")
-  #+sbcl
+  #-(or sbcl ccl) (skip "the saved-image test starts its child with SBCL or CCL")
+  #+(or sbcl ccl)
   (multiple-value-bind (saved log run run-err) (%run-saved-image #'%closed-libraries-script)
     (ok saved (format nil "the child saved an executable (~a)" log))
     (when saved

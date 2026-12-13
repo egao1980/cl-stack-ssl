@@ -60,8 +60,8 @@ cl+ssl:reload, makes an SSL object and prints the OpenSSL version."
             registry (uiop:native-namestring exe))))
 
 (deftest reload-in-a-saved-image
-  #-sbcl (skip "the saved-image test starts its child with SBCL")
-  #+sbcl
+  #-(or sbcl ccl) (skip "the saved-image test starts its child with SBCL or CCL")
+  #+(or sbcl ccl)
   (multiple-value-bind (saved log run run-err) (%run-saved-image #'%reload-in-saved-image-script)
     (ok saved (format nil "the child saved an executable (~a)" log))
     (when saved

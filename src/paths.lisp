@@ -2,7 +2,10 @@
   (:use #:cl)
   (:export #:overlay-library-directory
            #:overlay-library-files
-           #:pin-cl+ssl-libraries))
+           #:pin-cl+ssl-libraries
+           #:overlay-libraries-open-p
+           #:reopen-overlay-libraries
+           #:overlay-libraries))
 
 (in-package #:cl-stack-ssl/paths)
 
@@ -46,18 +49,60 @@ or NIL. CL_STACK_SSL_SYSTEM_OPENSSL=1 disables the overlay."
     (when dir
       (values (library-file dir :ssl) (library-file dir :crypto)))))
 
+(defvar *overlay-libraries* '()
+  "CFFI names of cl+ssl's libcrypto and libssl records, in load order, when
+they hold the overlay's files.")
+
+(defun overlay-libraries ()
+  "CFFI names of the overlay's libcrypto and libssl records, in load order, or
+NIL when cl+ssl uses other libraries."
+  *overlay-libraries*)
+
+(defun %define-and-open (macro path)
+  "Point cl+ssl's library record at PATH with cl+ssl/config's MACRO (it takes an
+unevaluated path) and open that record now, by its absolute path."
+  (let ((before (cffi:list-foreign-libraries :loaded-only nil)))
+    (eval (list (find-symbol macro "CL+SSL/CONFIG") (namestring path)))
+    (dolist (lib (set-difference (cffi:list-foreign-libraries :loaded-only nil) before))
+      (let ((name (cffi:foreign-library-name lib)))
+        (cffi:load-foreign-library name)
+        (setf *overlay-libraries* (append (remove name *overlay-libraries*) (list name)))))))
+
 (defun pin-cl+ssl-libraries ()
-  "Make cl+ssl load the overlay's OpenSSL. Returns the libssl path, or NIL when
+  "Make cl+ssl use the overlay's OpenSSL. Returns the libssl path, or NIL when
 there is no overlay. A warning says so when cl+ssl was loaded earlier: its
-libraries are already chosen."
+libraries are already chosen.
+
+The overlay libraries are opened here, by absolute path, and cl+ssl is told
+they are loaded (:cl+ssl-foreign-libs-already-loaded), so neither loading
+cl+ssl nor cl+ssl:reload closes and reopens them (#38). Reopening libssl on
+macOS let SBCL re-link its functions to the system LibreSSL, which
+Security.framework loads for the trust store, and SSL_CTX_new faulted."
   (multiple-value-bind (ssl crypto) (overlay-library-files)
     (when ssl
       (if (find-package "CL+SSL")
           (warn "cl+ssl was loaded before cl-stack-ssl; it keeps the OpenSSL it found, not ~A" ssl)
           (progn
-            ;; the DEFINE-LIB*-PATH macros take an unevaluated path
-            (eval (list (find-symbol "DEFINE-LIBCRYPTO-PATH" "CL+SSL/CONFIG") (namestring crypto)))
-            (eval (list (find-symbol "DEFINE-LIBSSL-PATH" "CL+SSL/CONFIG") (namestring ssl)))))
+            (%define-and-open "DEFINE-LIBCRYPTO-PATH" crypto)
+            (%define-and-open "DEFINE-LIBSSL-PATH" ssl)
+            (pushnew :cl+ssl-foreign-libs-already-loaded *features*)))
       ssl)))
+
+(defun overlay-libraries-open-p ()
+  "True when the overlay's libcrypto and libssl are open through CFFI."
+  (and *overlay-libraries*
+       (every #'cffi:foreign-library-loaded-p *overlay-libraries*)))
+
+(defun reopen-overlay-libraries ()
+  "Close and open again the overlay's libssl and libcrypto when they are open.
+CCL reopens a saved image's libraries newest first, and Security.framework,
+opened after them for the trust store, would bring the system LibreSSL in
+before them. Run before the image is saved, this makes them the newest."
+  (when (overlay-libraries-open-p)
+    (dolist (name (reverse *overlay-libraries*))
+      (cffi:close-foreign-library name))
+    (dolist (name *overlay-libraries*)
+      (cffi:load-foreign-library name))
+    t))
 
 (pin-cl+ssl-libraries)
