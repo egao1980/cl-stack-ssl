@@ -2,8 +2,8 @@
 ((:system "bordeaux-threads" :version "0.9.4" :index-digest
   "sha256:d8a0e4c91b78100a7b11595c2b954ab34c0ed2650686bedf5ee3b6b6fcb446f3"
   :registry "https://ghcr.io")
- (:system "cffi" :version "0.24.1" :index-digest
-  "sha256:220221154c70c974710bfd54db83e834b7573a542710519229623c1cbbf17a2e"
+ (:system "cffi" :version "0.24.1.86.2" :index-digest
+  "sha256:0b19c001408d49904736607d0b6a49b1edacd5f38c7cb0878a090893f6384076"
   :registry "https://ghcr.io")
  (:system "cl+ssl" :version "e9de2ca650137bc92d1ac32224165354b3bd820d"
   :index-digest
@@ -21,10 +21,10 @@
  (:system "trivial-gray-streams" :version "2.1" :index-digest
   "sha256:3e24b9712a66f2325b95c553d2da0e975a3646751bb061076e1b3248e22a3534"
   :registry "https://ghcr.io")
- (:system "usocket" :version "0.8.9" :index-digest
-  "sha256:c45f6bf2e408a75c3e9332c7e1aea15ae0c409b0de4b38949ea63261a187bf74"
+ (:system "usocket" :version "0.9.0" :index-digest
+  "sha256:20d74ae1eeae322c28e5f417bfe5c30bf99c4abd50053207f073e2f4df7fe86d"
   :registry "https://ghcr.io"))
 ;;; the project files this lock was resolved from
 (:inputs
  (("cl-stack-ssl.asd"
-   "sha256:f4101aaa90cb7f10cdae55f539ca9bdf1f0a3af47c271e7e4e29be8ac829e225")))
+   "sha256:ccbf31ab23f24bb1171c44d9523c3010dea6f69e29e15fbce751ffcc31e64c60")))

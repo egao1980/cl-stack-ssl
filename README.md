@@ -67,6 +67,11 @@ built executable faulted inside libssl (#23). Do not call `cl+ssl:reload` at
 startup: it reopens OpenSSL through cl+ssl's own search, which on macOS finds
 Homebrew's OpenSSL 4 instead of the overlay.
 
+Since 3.5.9.11 an image whose libssl / libcrypto are closed at start (a program
+that closes its foreign libraries before the dump and never uses TLS) starts
+fine: `restore-ssl-state` skips the trust store and TLS defaults, and
+`ensure-ssl` installs the store once the libraries are open again (#25).
+
 Clean container: Roswell/SBCL, **no** `libssl-dev` — install from GHCR, then load.
 A distro `libssl` in the image does not matter: `cl-stack-ssl/paths` hands cl+ssl
 the overlay's files by absolute path (`native/`, else `lib/<os>-<arch>/` in a

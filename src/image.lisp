@@ -31,14 +31,27 @@ initializes cl+ssl from scratch."
         *staged-ssl-cert-dir* nil)
   nil)
 
+(defun %openssl-loaded-p ()
+  "True when libcrypto and libssl are open in this process (#25)."
+  (and (or (cffi:foreign-symbol-pointer "OpenSSL_version_num")
+           (cffi:foreign-symbol-pointer "SSLeay"))
+       (cffi:foreign-symbol-pointer "SSL_CTX_new")
+       t))
+
 (defun restore-ssl-state ()
   "When a saved image starts: forget what the saving process left (in case no
 dump hook ran), then install the OS trust store on a new global SSL_CTX unless
 *AUTO-SYSTEM-CERT-STORE* is false or CL_STACK_SSL_NO_SYSTEM_CERTS is set, and
-the TLS defaults unless *TLS-DEFAULTS* is false or CL_STACK_SSL_NO_TLS_DEFAULTS is set."
+the TLS defaults unless *TLS-DEFAULTS* is false or CL_STACK_SSL_NO_TLS_DEFAULTS is set.
+Both steps are skipped when libssl / libcrypto are not open (the program closed
+them before the dump): ENSURE-SSL installs the trust store once they are. An
+error in either step is a warning: SBCL exits on an init-hook error."
   (forget-ssl-state)
-  (%auto-install-system-cert-store)
-  (%auto-apply-tls-defaults))
+  (when (%openssl-loaded-p)
+    (dolist (step '(%auto-install-system-cert-store %auto-apply-tls-defaults))
+      (handler-case (funcall step)
+        (error (c)
+          (warn "cl-stack-ssl: ~(~a~) failed when the image started: ~a" step c))))))
 
 ;;; uiop:dump-image saves through save-lisp-and-die on SBCL, so SBCL's own
 ;;; hooks cover both ways to save; the UIOP hooks serve the other Lisps.
