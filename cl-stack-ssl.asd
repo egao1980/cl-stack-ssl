@@ -1,5 +1,5 @@
 (defsystem "cl-stack-ssl"
-  :version "3.5.9.14"
+  :version "3.5.9.15"
   :description "OpenSSL native overlays for cl-stack; depends on stock cl+ssl"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -11,6 +11,7 @@
                (:file "system-certs")
                (:file "image")
                (:file "ssl-io")
+               (:file "handshake")
                (:file "tls-defaults")
                (:file "setup"))
   :in-order-to ((test-op (test-op "cl-stack-ssl/tests")))
@@ -54,6 +55,7 @@
                (:file "system-certs-test")
                (:file "image-test")
                (:file "ssl-io-test")
+               (:file "handshake-test")
                (:file "tls-defaults-test")
                (:file "encoder-test")
                (:file "reload-test"))

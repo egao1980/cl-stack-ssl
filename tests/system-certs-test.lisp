@@ -166,8 +166,8 @@
           (ok lib)
           (ok (equal (namestring (cffi:foreign-library-pathname lib)) (namestring ssl))
               "libssl is the overlay's")
-          ;; a call cl+ssl makes on every handshake resolves
-          (ok (cl+ssl::openssl-is-at-least 3 0))))))
+          ;; the overlay's libcrypto answers (OpenSSL 3)
+          (ok (<= #x30000000 (cffi:foreign-funcall "OpenSSL_version_num" :unsigned-long)))))))
 
 ;;; #34: the exported trust store is one content-addressed file per store
 ;;; content, reused by every process, instead of a new temp file each time.

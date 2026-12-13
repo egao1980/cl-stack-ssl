@@ -1,0 +1,223 @@
+(in-package #:cl-stack-ssl)
+
+;;; Client handshake surface (#48): what a caller needs to make and drive its
+;;; own client SSL* with no cl+ssl stream. On a socket descriptor
+;;; (SSL-SET-FD), or on two memory BIOs whose ciphertext the caller carries
+;;; itself, as TLS inside an https proxy tunnel does (SSL-SET-BIO). Reading
+;;; and writing are SSL-READ / SSL-WRITE of the SSL I/O surface.
+;;;
+;;; The foreign functions are defined here, against the libssl / libcrypto
+;;; cl+ssl opened, as in ssl-io.lisp. The host name check is cl+ssl's
+;;; exported VERIFY-HOSTNAME.
+
+(defparameter *handshake-foreign-functions*
+  '("SSL_new" "SSL_set_fd" "SSL_set_bio" "SSL_set_connect_state" "SSL_connect"
+    "BIO_new" "BIO_s_mem" "BIO_read" "BIO_write" "BIO_ctrl_pending" "BIO_free"
+    "SSL_set_alpn_protos" "SSL_get0_alpn_selected" "X509_verify_cert_error_string")
+  "OpenSSL functions the client handshake surface calls.")
+
+(cffi:defcfun ("SSL_new" %ssl-new) :pointer (ctx :pointer))
+(cffi:defcfun ("SSL_set_fd" %ssl-set-fd) :int (ssl :pointer) (fd :int))
+(cffi:defcfun ("SSL_set_bio" %ssl-set-bio) :void (ssl :pointer) (rbio :pointer) (wbio :pointer))
+(cffi:defcfun ("SSL_set_connect_state" %ssl-set-connect-state) :void (ssl :pointer))
+(cffi:defcfun ("SSL_connect" %ssl-connect) :int (ssl :pointer))
+(cffi:defcfun ("BIO_new" %bio-new) :pointer (method :pointer))
+(cffi:defcfun ("BIO_s_mem" %bio-s-mem) :pointer)
+(cffi:defcfun ("BIO_read" %bio-read) :int (bio :pointer) (buf :pointer) (len :int))
+(cffi:defcfun ("BIO_write" %bio-write) :int (bio :pointer) (buf :pointer) (len :int))
+(cffi:defcfun ("BIO_ctrl_pending" %bio-ctrl-pending) :size (bio :pointer))
+(cffi:defcfun ("BIO_free" %bio-free) :int (bio :pointer))
+(cffi:defcfun ("SSL_set_alpn_protos" %ssl-set-alpn-protos) :int
+  (ssl :pointer) (protos :pointer) (len :unsigned-int))
+(cffi:defcfun ("SSL_get0_alpn_selected" %ssl-get0-alpn-selected) :void
+  (ssl :pointer) (data :pointer) (len :pointer))
+(cffi:defcfun ("X509_verify_cert_error_string" %x509-verify-cert-error-string) :string
+  (code :long))
+
+(let ((missing (remove-if #'cffi:foreign-symbol-pointer *handshake-foreign-functions*)))
+  (when missing
+    (error "cl-stack-ssl: the client handshake surface cannot work with this ~
+OpenSSL; missing: ~{foreign function ~a~^, ~}" missing)))
+
+(defun %failed (operation &optional (ret 0))
+  "Signal SSL-IO-ERROR for OPERATION, a call with no SSL_get_error code."
+  (error 'ssl-io-error :operation operation :ret ret :code +ssl-error-ssl+
+                       :queue (ssl-error-queue)))
+
+;;; The SSL object
+
+(defun ssl-new (context)
+  "SSL_new: a new SSL* on CONTEXT, an SSL_CTX (CURRENT-GLOBAL-CONTEXT, or one
+from CL+SSL:MAKE-CONTEXT). SSL-FREE frees it. Signals SSL-IO-ERROR when
+OpenSSL makes none."
+  (%err-clear-error)
+  (let ((ssl (%ssl-new context)))
+    (when (cffi:null-pointer-p ssl)
+      (%failed "SSL_new"))
+    ssl))
+
+(defun ssl-set-fd (ssl fd)
+  "SSL_set_fd: SSL reads and writes the socket descriptor FD (an integer)
+through a socket BIO. FD keeps its blocking mode: on a non-blocking one the
+SSL calls answer WANT_READ / WANT_WRITE. The descriptor stays the caller's:
+SSL-FREE does not close it. → T."
+  (%err-clear-error)
+  (when (zerop (%ssl-set-fd ssl fd))
+    (%failed "SSL_set_fd"))
+  t)
+
+(defun ssl-set-bio (ssl rbio wbio)
+  "SSL_set_bio: SSL reads ciphertext from RBIO and writes it to WBIO, two BIOs
+from MAKE-MEMORY-BIO. SSL owns them from now on: SSL-FREE frees them."
+  (%ssl-set-bio ssl rbio wbio)
+  nil)
+
+(defun ssl-set-connect-state (ssl)
+  "SSL_set_connect_state: SSL is a client; SSL-CONNECT runs its handshake."
+  (%ssl-set-connect-state ssl)
+  nil)
+
+(defun ssl-connect (ssl)
+  "SSL_connect: run the client handshake on SSL, or the next part of it.
+→ 1 when it is done, else <= 0, which SSL-GET-ERROR explains: WANT_READ /
+WANT_WRITE on a non-blocking descriptor or an empty memory BIO, SSL when the
+handshake failed (SSL-VERIFY-RESULT tells a refused certificate). The
+thread's error queue is cleared first, as SSL_get_error needs."
+  (%err-clear-error)
+  (%ssl-connect ssl))
+
+;;; ClientHello: server name and ALPN
+
+(defconstant +ssl-ctrl-set-tlsext-hostname+ 55)
+(defconstant +tlsext-nametype-host-name+ 0)
+
+(defun ssl-set-hostname (ssl hostname)
+  "Send HOSTNAME, a string, as the server name (SNI) in SSL's ClientHello. → T."
+  (%err-clear-error)
+  (cffi:with-foreign-string (name hostname)
+    (when (zerop (%ssl-ctrl ssl +ssl-ctrl-set-tlsext-hostname+
+                            +tlsext-nametype-host-name+ name))
+      (%failed "SSL_set_tlsext_host_name")))
+  t)
+
+(defun %alpn-wire (protocols)
+  "PROTOCOLS in ALPN wire format: each name's length octet, then its octets."
+  (let ((wire (make-array 0 :element-type '(unsigned-byte 8)
+                            :adjustable t :fill-pointer 0)))
+    (dolist (p protocols wire)
+      (check-type p string)
+      (unless (and (<= 1 (length p) 255) (every (lambda (c) (< 0 (char-code c) 128)) p))
+        (error "ALPN protocol name ~s: 1 to 255 ASCII characters" p))
+      (vector-push-extend (length p) wire)
+      (loop for c across p do (vector-push-extend (char-code c) wire)))))
+
+(defun ssl-set-alpn-protocols (ssl protocols)
+  "Offer PROTOCOLS, a list of strings such as (\"h2\" \"http/1.1\"), most
+wanted first, by ALPN (RFC 7301) in SSL's ClientHello. NIL offers none. → T."
+  (let* ((wire (%alpn-wire protocols))
+         (n (length wire)))
+    (when (plusp n)
+      (cffi:with-foreign-object (buf :unsigned-char n)
+        (dotimes (i n)
+          (setf (cffi:mem-aref buf :unsigned-char i) (aref wire i)))
+        ;; 0 is success here, unlike most of libssl
+        (unless (zerop (%ssl-set-alpn-protos ssl buf n))
+          (%failed "SSL_set_alpn_protos")))))
+  t)
+
+(defun ssl-selected-alpn-protocol (ssl)
+  "The ALPN protocol the server selected for SSL, a string, or NIL when it
+selected none. Call it after the handshake."
+  (cffi:with-foreign-objects ((data :pointer) (len :unsigned-int))
+    (%ssl-get0-alpn-selected ssl data len)
+    (let ((n (cffi:mem-ref len :unsigned-int))
+          (p (cffi:mem-ref data :pointer)))
+      (unless (or (zerop n) (cffi:null-pointer-p p))
+        (let ((name (make-string n)))
+          (dotimes (i n name)
+            (setf (char name i) (code-char (cffi:mem-aref p :unsigned-char i)))))))))
+
+;;; Memory BIOs
+
+(defun make-memory-bio ()
+  "A new, empty memory BIO (BIO_s_mem). Reading an empty one asks to retry,
+so an SSL call on it answers WANT_READ, not end of file. SSL-SET-BIO takes it
+over; one that never went to an SSL* is freed with BIO-FREE."
+  (%err-clear-error)
+  (let ((bio (%bio-new (%bio-s-mem))))
+    (when (cffi:null-pointer-p bio)
+      (%failed "BIO_new"))
+    bio))
+
+(defun bio-free (bio)
+  "BIO_free, for a BIO no SSL* owns."
+  (%bio-free bio)
+  nil)
+
+(defun bio-read (bio buffer &key (start 0) end)
+  "BIO_read into BUFFER[START,END), an (unsigned-byte 8) simple vector.
+→ the count read, or <= 0 when BIO holds nothing."
+  (%io #'%bio-read bio buffer start end))
+
+(defun bio-write (bio buffer &key (start 0) end)
+  "BIO_write of BUFFER[START,END), an (unsigned-byte 8) simple vector. A
+memory BIO takes all of it. → the count written."
+  (%io #'%bio-write bio buffer start end))
+
+(defun bio-pending (bio)
+  "BIO_ctrl_pending: the octets BIO holds for reading."
+  (%bio-ctrl-pending bio))
+
+;;; Checking the server
+
+(define-condition ssl-verify-error (error)
+  ((hostname :initarg :hostname :initform nil :reader ssl-verify-error-hostname
+             :documentation "The host name checked, or NIL.")
+   (code :initarg :code :initform nil :reader ssl-verify-error-code
+         :documentation "SSL_get_verify_result's X509 error code, or NIL when
+the chain verified and the certificate is missing or names another host.")
+   (reason :initarg :reason :initform nil :reader ssl-verify-error-reason
+           :documentation "Why, a string."))
+  (:report (lambda (c s)
+             (format s "TLS peer verification failed~@[ for ~a~]: ~a~@[ (X509 error ~d)~]"
+                     (ssl-verify-error-hostname c)
+                     (ssl-verify-error-reason c)
+                     (ssl-verify-error-code c))))
+  (:documentation "SSL-VERIFY-PEER refused the server."))
+
+(defun ssl-verify-result (ssl)
+  "SSL_get_verify_result: 0 (X509_V_OK) when the server's chain verified, or
+while nothing was checked yet; else an X509_V_ERR_… code. A context with
+SSL_VERIFY_PEER fails the handshake itself on a nonzero code."
+  (%ssl-get-verify-result ssl))
+
+(defun verify-error-string (code)
+  "X509_verify_cert_error_string: CODE from SSL-VERIFY-RESULT in words."
+  (%x509-verify-cert-error-string code))
+
+(defun ssl-verify-peer (ssl hostname &key (mode :required))
+  "Check the server of SSL after its handshake, as cl+ssl checks a client
+stream. MODE :REQUIRED needs a certificate, :OPTIONAL accepts none, NIL checks
+nothing. Then SSL-VERIFY-RESULT must be X509_V_OK and, given HOSTNAME, the
+certificate must name it (CL+SSL:VERIFY-HOSTNAME). → T, or signals
+SSL-VERIFY-ERROR."
+  (check-type mode (member nil :required :optional))
+  (when mode
+    (let ((x509 (%ssl-get1-peer-certificate ssl)))
+      (unwind-protect
+           (progn
+             (when (and (eq mode :required) (cffi:null-pointer-p x509))
+               (error 'ssl-verify-error :hostname hostname
+                                        :reason "the server presented no certificate"))
+             (let ((code (%ssl-get-verify-result ssl)))
+               (unless (eql code +x509-v-ok+)
+                 (error 'ssl-verify-error :hostname hostname :code code
+                                          :reason (verify-error-string code))))
+             (when (and hostname (not (cffi:null-pointer-p x509)))
+               (handler-case (cl+ssl:verify-hostname x509 hostname)
+                 (error (e)
+                   (error 'ssl-verify-error :hostname hostname
+                                            :reason (princ-to-string e))))))
+        (unless (cffi:null-pointer-p x509)
+          (%x509-free x509)))))
+  t)

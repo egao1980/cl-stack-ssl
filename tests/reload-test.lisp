@@ -52,11 +52,9 @@ cl+ssl:reload, makes an SSL object and prints the OpenSSL version."
               (progn
                 (cl+ssl:reload)
                 (cl+ssl:ensure-initialized)
-                (let ((ssl (cl+ssl::ssl-new cl+ssl::*ssl-global-context*)))
-                  (if (cffi:null-pointer-p ssl)
-                      \"ssl-new returned null\"
-                      (progn (cl+ssl::ssl-free ssl)
-                             (cffi:foreign-funcall \"OpenSSL_version\" :int 0 :string)))))
+                (cl-stack-ssl:ssl-free
+                 (cl-stack-ssl:ssl-new (cl-stack-ssl:current-global-context)))
+                (cffi:foreign-funcall \"OpenSSL_version\" :int 0 :string))
             (error (e) (format nil \"error: ~~a\" e))))
   (finish-output)
   (uiop:quit 0))

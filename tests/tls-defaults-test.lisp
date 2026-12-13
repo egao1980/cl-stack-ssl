@@ -44,7 +44,7 @@ MAKE-CONTEXT-ARGS applied; the server thread keeps the process default."
 (deftest loopback-tls-1.2-is-ecdhe-aead
   ;; A TLS 1.2-only client: the server picks a forward-secret AEAD suite.
   (with-client-context ()
-    (ok (= 1 (ssl-ctx-set-max-proto-version cl+ssl::*ssl-global-context* +tls1-2-version+)))
+    (ok (= 1 (ssl-ctx-set-max-proto-version (current-global-context) +tls1-2-version+)))
     (let ((client (%call-with-tls-pair (lambda (tls) (%negotiated tls)) #'%negotiated)))
       (ok (equal "TLSv1.2" (getf client :version)))
       (ok (equal "ECDHE-RSA-AES256-GCM-SHA384" (getf client :cipher)))
@@ -53,13 +53,13 @@ MAKE-CONTEXT-ARGS applied; the server thread keeps the process default."
 (deftest loopback-refuses-legacy-suites
   ;; A client offering only static-RSA CBC: the server has nothing in common.
   (with-client-context (:cipher-list "AES256-SHA")
-    (ssl-ctx-set-max-proto-version cl+ssl::*ssl-global-context* +tls1-2-version+)
+    (ssl-ctx-set-max-proto-version (current-global-context) +tls1-2-version+)
     (ok (signals (%call-with-tls-pair (lambda (tls) (%negotiated tls)) #'%negotiated)
                  'error))))
 
 (deftest apply-tls-defaults-on-a-context
   (with-client-context ()
-    (let ((ctx cl+ssl::*ssl-global-context*))
+    (let ((ctx (current-global-context)))
       (ok (some #'%legacy-suite-p (ssl-ctx-cipher-names ctx)) "OpenSSL's own list")
       (ok (eq ctx (apply-tls-defaults :context ctx)))
       (ok (notany #'%legacy-suite-p (ssl-ctx-cipher-names ctx)))
