@@ -118,10 +118,11 @@ The foreign functions are defined here, so callers use no cl+ssl internals.
 | `ssl-pending`, `ssl-set-mode`, `ssl-shutdown`, `ssl-free` | `SSL_pending`, `SSL_set_mode`, `SSL_shutdown`, `SSL_free` |
 | `ssl-error-queue`, `signal-ssl-io-error` → `ssl-io-error` | drain `ERR_get_error` |
 | `ssl-peer-certificate` (3.5.9.10) → DER octets or NIL, verified-p | `SSL_get1_peer_certificate`, `i2d_X509`, `SSL_get_verify_result` |
+| `cl+ssl-error` (3.5.9.16), a type | every cl+ssl condition, exported or not: catch a failed handshake with no `cl+ssl::` symbol |
 
 None of them locks: OpenSSL allows one thread at a time in an SSL object.
-`ssl-stream-handle` reads cl+ssl's `ssl-stream-handle` slot accessor, the one
-cl+ssl internal used (cl+ssl exports no accessor for it). Loading the system
+`ssl-stream-handle` reads cl+ssl's `ssl-stream-handle` slot accessor, one of the
+cl+ssl internals it names (cl+ssl exports no accessor for it). Loading the system
 runs `check-ssl-io-surface`, which fails with a message naming anything missing:
 that accessor or one of the OpenSSL functions.
 

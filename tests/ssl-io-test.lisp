@@ -163,3 +163,39 @@ here. → CLIENT-FN's value and SERVER-FN's (or the condition it signalled)."
       (ok (search (%bytes "localhost") der) "subject CN in it")
       (ng verified "self-signed, not verified against a CA"))
     (ok (equal '(nil nil) server) "no client certificate: NIL, NIL")))
+
+;;; CL+SSL-ERROR (#39): the type of every cl+ssl condition, so a caller can
+;;; catch a failed handshake with no cl+ssl:: symbol.
+
+(deftest cl+ssl-error-names-a-failed-handshake
+  (let* ((listener (usocket:socket-listen "127.0.0.1" 0 :reuse-address t
+                                                        :element-type '(unsigned-byte 8)))
+         (port (usocket:get-local-port listener))
+         (server (bt2:make-thread
+                  (lambda ()
+                    (let ((conn (usocket:socket-accept listener)))
+                      (unwind-protect
+                           (let ((s (usocket:socket-stream conn)))
+                             ;; not TLS: a plain-text answer to the ClientHello
+                             (write-sequence (%bytes (format nil "HTTP/1.0 400 Bad~c~c~c~c"
+                                                             #\Return #\Newline
+                                                             #\Return #\Newline))
+                                             s)
+                             (finish-output s))
+                        (ignore-errors (usocket:socket-close conn))))))))
+    (unwind-protect
+         (let* ((conn (usocket:socket-connect "127.0.0.1" port
+                                              :element-type '(unsigned-byte 8)))
+                (failure (unwind-protect
+                              (handler-case
+                                  (progn (cl+ssl:make-ssl-client-stream
+                                          (usocket:socket-stream conn)
+                                          :hostname "localhost" :verify nil)
+                                    nil)
+                                (cl+ssl-error (e) e))
+                           (ignore-errors (usocket:socket-close conn)))))
+           (bt2:join-thread server)
+           (ok (typep failure 'cl+ssl-error) "a non-TLS peer fails the handshake")
+           (ok (subtypep 'cl+ssl:ssl-error-verify 'cl+ssl-error))
+           (ok (not (subtypep 'ssl-io-error 'cl+ssl-error)) "cl-stack-ssl's own are apart"))
+      (usocket:socket-close listener))))

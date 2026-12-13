@@ -93,6 +93,13 @@ neither shuts it down nor frees it, and freeing it with SSL-FREE is yours."
 
 ;;; Conditions
 
+(deftype cl+ssl-error ()
+  "Every condition cl+ssl signals: a failed handshake (ssl-error-ssl,
+ssl-error-syscall), a refused chain (CL+SSL:SSL-ERROR-VERIFY), a host name
+mismatch, a missing server certificate. cl+ssl exports only some of them; a
+HANDLER-CASE clause on this type catches them all (#39)."
+  '(or cl+ssl::cl+ssl-error cl+ssl::hostname-verification-error))
+
 (define-condition ssl-io-error (error)
   ((operation :initarg :operation :initform nil :reader ssl-io-error-operation
               :documentation "The OpenSSL function that failed, a string.")
