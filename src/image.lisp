@@ -16,6 +16,13 @@
 ;;; absolute paths cl-stack-ssl/paths opened them with. cl+ssl:reload leaves
 ;;; them alone (paths.lisp, #38) and only drops cl+ssl's globals.
 
+;;; cl+ssl:reload closes and reopens libssl / libcrypto unless this feature is
+;;; set. On macOS the reopen made SBCL bind cl+ssl's functions to the system
+;;; LibreSSL that Security.framework loads, and SSL_CTX_new faulted (#38).
+;;; cl+ssl has opened its libraries by now (the overlay's, opened by
+;;; cl-stack-ssl/paths, or the ones its own search found): keep them open.
+(pushnew :cl+ssl-foreign-libs-already-loaded *features*)
+
 (defun forget-ssl-state ()
   "Drop the foreign pointers and trust-store settings of this process: cl+ssl's
 global SSL_CTX, SSL_METHOD and Lisp BIO method, the applied store, the exported
