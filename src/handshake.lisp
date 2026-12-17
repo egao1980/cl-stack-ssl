@@ -242,25 +242,31 @@ wildcard only as a whole leftmost label)."
 
 (defun ssl-verify-peer (ssl hostname &key (mode :required))
   "Check the server of SSL after its handshake. MODE :REQUIRED needs a
-certificate, :OPTIONAL accepts none, NIL checks nothing. Then
-SSL-VERIFY-RESULT must be X509_V_OK and, given HOSTNAME, the certificate must
-name it: an IP address literal by an IP address entry, a DNS name by
-OpenSSL's X509_check_host (RFC 6125; since 3.5.9.19, before: cl+ssl's
+certificate, :OPTIONAL accepts none, :CHAIN needs a certificate and checks its
+chain only (HOSTNAME is ignored), NIL checks nothing. Then SSL-VERIFY-RESULT
+must be X509_V_OK and, given HOSTNAME and MODE :REQUIRED or :OPTIONAL, the
+certificate must name it: an IP address literal by an IP address entry, a DNS
+name by OpenSSL's X509_check_host (RFC 6125; since 3.5.9.19, before: cl+ssl's
 VERIFY-HOSTNAME, which also read the CN of a certificate with DNS names and let
-a wildcard match an IP address). → T, or signals SSL-VERIFY-ERROR."
-  (check-type mode (member nil :required :optional))
+a wildcard match an IP address).
+
+:CHAIN (since 3.5.9.20, like libmysqlclient VERIFY_CA or libpq verify-ca)
+trusts every certificate the trusted CAs issued, whatever host it names: use
+it only with a private CA that signs the one service you connect to, never
+with the OS trust store's public CAs. → T, or signals SSL-VERIFY-ERROR."
+  (check-type mode (member nil :required :optional :chain))
   (when mode
     (let ((x509 (%ssl-get1-peer-certificate ssl)))
       (unwind-protect
            (progn
-             (when (and (eq mode :required) (cffi:null-pointer-p x509))
+             (when (and (member mode '(:required :chain)) (cffi:null-pointer-p x509))
                (error 'ssl-verify-error :hostname hostname
                                         :reason "the server presented no certificate"))
              (let ((code (%ssl-get-verify-result ssl)))
                (unless (eql code +x509-v-ok+)
                  (error 'ssl-verify-error :hostname hostname :code code
                                           :reason (verify-error-string code))))
-             (when (and hostname (not (cffi:null-pointer-p x509))
+             (when (and hostname (not (eq mode :chain)) (not (cffi:null-pointer-p x509))
                         (not (%certificate-names-host-p x509 hostname)))
                (error 'ssl-verify-error
                       :hostname hostname

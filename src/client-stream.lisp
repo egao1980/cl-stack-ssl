@@ -75,9 +75,17 @@ stream). A socket timeout or deadline applies to the handshake as to any read.
 HOSTNAME: the server's name, sent as SNI, or an IP address literal (sent as no
 SNI). VERIFY :REQUIRED (the default) needs a certificate that chains to a
 trusted CA and names HOSTNAME (a DNS name, RFC 6125, or an IP address entry);
-:OPTIONAL checks the certificate only when the server sends one; NIL checks
-nothing. With VERIFY on, HOSTNAME is required: no server is accepted
-unchecked unless VERIFY NIL says so.
+:OPTIONAL checks the certificate only when the server sends one; :CHAIN needs
+a certificate that chains to a trusted CA and does not check the name; NIL
+checks nothing. With VERIFY :REQUIRED or :OPTIONAL, HOSTNAME is required: no
+server is accepted unchecked unless VERIFY NIL says so. :CHAIN needs no
+HOSTNAME; one given still goes out as SNI.
+
+:CHAIN (like libmysqlclient VERIFY_CA, libpq verify-ca) trusts every
+certificate the trusted CAs issued, for any host. It fits a private CA that
+signs only the one service you connect to (a database's own CA, with CA-FILE),
+whose certificate does not name the host. With the OS trust store it would
+accept any server holding any public certificate: use :REQUIRED there.
 
 Trust: the OS trust store and the stack's TLS defaults (TLS 1.2 floor, ECDHE
 and AEAD suites) of cl+ssl's global context; CA-FILE, a PEM file, trusts only
@@ -88,13 +96,16 @@ Signals SSL-VERIFY-ERROR when the server's certificate is refused,
 TLS-HANDSHAKE-ERROR when the handshake fails otherwise, TLS-ERROR when CA-FILE
 cannot be loaded; all are TLS-ERRORs. The socket's own conditions (a timeout,
 a reset) pass through."
-  (check-type verify (member nil :optional :required))
+  (check-type verify (member nil :optional :required :chain))
   (check-type hostname (or null string))
-  (when (and verify (or (null hostname) (zerop (length hostname))))
-    (error "MAKE-TLS-CLIENT-STREAM: VERIFY ~s needs the server's HOSTNAME; pass :VERIFY NIL to connect without checking the server"
+  (when (and (member verify '(:required :optional))
+             (or (null hostname) (zerop (length hostname))))
+    (error "MAKE-TLS-CLIENT-STREAM: VERIFY ~s needs the server's HOSTNAME; pass :VERIFY :CHAIN to check the chain only, or :VERIFY NIL to connect without checking the server"
            verify))
   (when (and ca-file context)
     (error "MAKE-TLS-CLIENT-STREAM: give CA-FILE or CONTEXT, not both"))
+  (when (and hostname (zerop (length hostname)))
+    (setf hostname nil))
   (cond (ca-file
          (cl+ssl:with-global-context ((%ca-file-context ca-file hostname) :auto-free-p t)
            (%open-client-stream socket hostname verify)))
