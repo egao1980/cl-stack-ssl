@@ -91,8 +91,8 @@ a reset) pass through."
   (check-type verify (member nil :optional :required))
   (check-type hostname (or null string))
   (when (and verify (or (null hostname) (zerop (length hostname))))
-    (error "MAKE-TLS-CLIENT-STREAM: VERIFY ~s needs the server's HOSTNAME; ~
-pass :VERIFY NIL to connect without checking the server" verify))
+    (error "MAKE-TLS-CLIENT-STREAM: VERIFY ~s needs the server's HOSTNAME; pass :VERIFY NIL to connect without checking the server"
+           verify))
   (when (and ca-file context)
     (error "MAKE-TLS-CLIENT-STREAM: give CA-FILE or CONTEXT, not both"))
   (cond (ca-file

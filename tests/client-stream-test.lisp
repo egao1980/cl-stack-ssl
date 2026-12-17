@@ -101,8 +101,9 @@ read \"ping\", answer \"pong\"."
       ":verify nil: no chain or name check, no host name needed")
   (ok (signals (make-tls-client-stream 0) 'error)
       "verification on and no host name: refused before any I/O")
-  (ok (not (typep (handler-case (make-tls-client-stream 0) (error (e) e)) 'tls-error))
-      "a call mistake, not a TLS failure")
+  (let ((e (handler-case (make-tls-client-stream 0) (error (e) e))))
+    (ok (not (typep e 'tls-error)) "a call mistake, not a TLS failure")
+    (ok (search "HOSTNAME" (princ-to-string e)) "and it says what is missing"))
   (ok (signals (make-tls-client-stream 0 :hostname "localhost" :verify :sometimes) 'type-error)))
 
 (deftest client-stream-names-a-failed-handshake

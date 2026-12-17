@@ -72,8 +72,8 @@ surface calls are present. Runs when cl-stack-ssl loads. → T."
       (unless (cffi:foreign-symbol-pointer name)
         (setf missing (append missing (list (format nil "foreign function ~a" name))))))
     (when missing
-      (error "cl-stack-ssl: the SSL I/O surface cannot work with this cl+ssl / ~
-OpenSSL; missing: ~{~a~^, ~}" missing))
+      (error "cl-stack-ssl: the SSL I/O surface cannot work with this cl+ssl / OpenSSL; missing: ~{~a~^, ~}"
+             missing))
     (setf *ssl-stream-handle-symbol* (%cl+ssl-symbol "SSL-STREAM-HANDLE"))
     t))
 

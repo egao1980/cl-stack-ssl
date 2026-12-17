@@ -47,8 +47,8 @@
 
 (let ((missing (remove-if #'cffi:foreign-symbol-pointer *handshake-foreign-functions*)))
   (when missing
-    (error "cl-stack-ssl: the client handshake surface cannot work with this ~
-OpenSSL; missing: ~{foreign function ~a~^, ~}" missing)))
+    (error "cl-stack-ssl: the client handshake surface cannot work with this OpenSSL; missing: ~{foreign function ~a~^, ~}"
+           missing)))
 
 (defun %failed (operation &optional (ret 0))
   "Signal SSL-IO-ERROR for OPERATION, a call with no SSL_get_error code."
