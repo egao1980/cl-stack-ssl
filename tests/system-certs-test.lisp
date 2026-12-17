@@ -20,6 +20,84 @@
 (defun %source-of (descriptors source)
   (find source descriptors :key (lambda (d) (getf d :source))))
 
+;;; macOS trust settings (#58): what one domain's settings say for TLS, and
+;;; which certificates become anchors. Canned settings, no keychain.
+
+(deftest keychain-trust-settings-verdicts
+  (flet ((v (entries) (cl-stack-ssl::%trust-settings-verdict entries)))
+    (ok (eq :trust (v '())) "an empty array: always trust as root")
+    (ok (null (v :none)) "no settings in this domain")
+    (ok (eq :trust (v '((:result 1)))) "TrustRoot")
+    (ok (eq :trust (v '((:result 2 :policy :ssl)))) "TrustAsRoot for TLS")
+    (ok (eq :trust (v '((:policy :ssl)))) "no result: TrustRoot")
+    (ok (eq :deny (v '((:result 3)))) "Never Trust")
+    (ok (eq :deny (v '((:result 3 :policy :ssl)))) "Never Trust for TLS")
+    (ok (null (v '((:result 1 :policy :other)))) "S/MIME only: nothing for TLS")
+    (ok (null (v '((:result 1 :policy :ssl :restricted t)))) "one host only: no anchor")
+    (ok (eq :unspecified (v '((:result 4)))) "Unspecified")
+    (ok (eq :deny (v '((:result 1 :policy :other) (:result 3 :policy :ssl))))
+        "the first entry that applies to TLS decides")))
+
+(deftest keychain-anchor-decision
+  (flet ((keep (verdicts anchorp) (cl-stack-ssl::%keychain-anchor-p verdicts anchorp)))
+    (ok (keep '(nil nil nil) t) "a system anchor with no override")
+    (ng (keep '(nil nil nil) nil) "settings that say nothing for TLS")
+    (ng (keep '(:deny nil :trust) t) "user Never Trust beats the system")
+    (ng (keep '(nil :deny nil) t) "admin Never Trust")
+    (ng (keep '(:unspecified nil nil) t) "an Unspecified override drops an anchor")
+    (ok (keep '(:trust :deny nil) nil) "user beats admin")
+    (ok (keep '(nil :trust nil) nil) "an admin-trusted root")))
+
+#+darwin
+(defun %trust-entry-of (result policy &optional host)
+  "Build a trust-settings CFDictionary in memory (kSecTrustSettingsResult RESULT,
+POLICY :SSL or :BASIC, a policy string HOST) and read it back as an entry."
+  (cl-stack-ssl::%call-with-trust-settings-keys
+   (lambda (keys)
+     (cffi:with-foreign-objects ((ks :pointer 3) (vs :pointer 3) (n :int32))
+       (setf (cffi:mem-ref n :int32) result)
+       (let ((num (cffi:foreign-funcall "CFNumberCreate" :pointer (cffi:null-pointer)
+                                                         :long 3 :pointer n :pointer))
+             (pol (ecase policy
+                    (:ssl (cffi:foreign-funcall "SecPolicyCreateSSL" :boolean t
+                                                                     :pointer (cffi:null-pointer) :pointer))
+                    (:basic (cffi:foreign-funcall "SecPolicyCreateBasicX509" :pointer))))
+             (hs (and host (cffi:foreign-funcall "CFStringCreateWithCString"
+                                                 :pointer (cffi:null-pointer) :string host
+                                                 :uint32 #x08000100 :pointer)))
+             (count 0))
+         (flet ((put (key value)
+                  (setf (cffi:mem-aref ks :pointer count) (getf keys key)
+                        (cffi:mem-aref vs :pointer count) value)
+                  (incf count)))
+           (put :result num)
+           (put :policy pol)
+           (when hs (put :policy-string hs)))
+         (let ((dict (cffi:foreign-funcall
+                      "CFDictionaryCreate" :pointer (cffi:null-pointer) :pointer ks :pointer vs
+                      :long count
+                      :pointer (cffi:foreign-symbol-pointer "kCFTypeDictionaryKeyCallBacks")
+                      :pointer (cffi:foreign-symbol-pointer "kCFTypeDictionaryValueCallBacks")
+                      :pointer)))
+           (prog1 (cl-stack-ssl::%trust-settings-entry dict keys)
+             (dolist (o (list dict num pol hs))
+               (when o (cffi:foreign-funcall "CFRelease" :pointer o :void))))))))))
+
+#+darwin
+(deftest keychain-trust-settings-dictionaries
+  "Security.framework dictionaries read into entries: no keychain change."
+  (ok (equal '(:result 3 :policy :ssl :restricted nil) (%trust-entry-of 3 :ssl))
+      "Never Trust for SSL")
+  (ok (equal '(:result 1 :policy :other :restricted nil) (%trust-entry-of 1 :basic))
+      "another policy")
+  (ok (equal '(:result 2 :policy :ssl :restricted t) (%trust-entry-of 2 :ssl "example.org"))
+      "one host only"))
+
+(deftest pem-base64-matches-rfc-4648
+  (loop for (in out) in '(("" "") ("f" "Zg==") ("fo" "Zm8=") ("foo" "Zm9v")
+                          ("foob" "Zm9vYg==") ("fooba" "Zm9vYmE=") ("foobar" "Zm9vYmFy"))
+        do (ok (equal out (cl-stack-ssl::%octets-to-base64 (%bytes in))) in)))
+
 (deftest discover-finds-os-store
   (let ((found (discover-system-cert-store)))
     (ok found "OS or env trust store is visible")

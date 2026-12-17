@@ -7,13 +7,14 @@
 ;;; and writing are SSL-READ / SSL-WRITE of the SSL I/O surface.
 ;;;
 ;;; The foreign functions are defined here, against the libssl / libcrypto
-;;; cl+ssl opened, as in ssl-io.lisp. The host name check is cl+ssl's
-;;; exported VERIFY-HOSTNAME.
+;;; cl+ssl opened, as in ssl-io.lisp. The host name check is OpenSSL's
+;;; X509_check_host / X509_check_ip_asc (since 3.5.9.19).
 
 (defparameter *handshake-foreign-functions*
   '("SSL_new" "SSL_set_fd" "SSL_set_bio" "SSL_set_connect_state" "SSL_connect"
     "BIO_new" "BIO_s_mem" "BIO_read" "BIO_write" "BIO_ctrl_pending" "BIO_free"
-    "SSL_set_alpn_protos" "SSL_get0_alpn_selected" "X509_verify_cert_error_string")
+    "SSL_set_alpn_protos" "SSL_get0_alpn_selected" "X509_verify_cert_error_string"
+    "X509_check_host" "X509_check_ip_asc" "a2i_IPADDRESS" "ASN1_OCTET_STRING_free")
   "OpenSSL functions the client handshake surface calls.")
 
 (cffi:defcfun ("SSL_new" %ssl-new) :pointer (ctx :pointer))
@@ -33,6 +34,16 @@
   (ssl :pointer) (data :pointer) (len :pointer))
 (cffi:defcfun ("X509_verify_cert_error_string" %x509-verify-cert-error-string) :string
   (code :long))
+
+(cffi:defcfun ("X509_check_host" %x509-check-host) :int
+  (x509 :pointer) (name :pointer) (namelen :size) (flags :unsigned-int) (peername :pointer))
+
+(cffi:defcfun ("X509_check_ip_asc" %x509-check-ip-asc) :int
+  (x509 :pointer) (address :string) (flags :unsigned-int))
+
+(cffi:defcfun ("a2i_IPADDRESS" %a2i-ipaddress) :pointer (text :string))
+
+(cffi:defcfun ("ASN1_OCTET_STRING_free" %asn1-octet-string-free) :void (octets :pointer))
 
 (let ((missing (remove-if #'cffi:foreign-symbol-pointer *handshake-foreign-functions*)))
   (when missing
@@ -172,7 +183,7 @@ queue alone, as BIO-READ does."
 
 ;;; Checking the server
 
-(define-condition ssl-verify-error (error)
+(define-condition ssl-verify-error (tls-error)
   ((hostname :initarg :hostname :initform nil :reader ssl-verify-error-hostname
              :documentation "The host name checked, or NIL.")
    (code :initarg :code :initform nil :reader ssl-verify-error-code
@@ -185,7 +196,9 @@ the chain verified and the certificate is missing or names another host.")
                      (ssl-verify-error-hostname c)
                      (ssl-verify-error-reason c)
                      (ssl-verify-error-code c))))
-  (:documentation "SSL-VERIFY-PEER refused the server."))
+  (:documentation "The server's certificate was refused: no certificate, a
+chain that does not verify (CODE), or a certificate for another host. A
+TLS-ERROR since 3.5.9.19, so TLS-ERROR-HOSTNAME and TLS-ERROR-REASON read it too."))
 
 (defun ssl-verify-result (ssl)
   "SSL_get_verify_result: 0 (X509_V_OK) when the server's chain verified, or
@@ -197,12 +210,44 @@ SSL_VERIFY_PEER fails the handshake itself on a nonzero code."
   "X509_verify_cert_error_string: CODE from SSL-VERIFY-RESULT in words."
   (%x509-verify-cert-error-string code))
 
+(defconstant +x509-check-flag-no-partial-wildcards+ 4)
+
+(defun %ip-address-text (hostname)
+  "HOSTNAME, without IPv6 brackets, when it is an IP address literal
+(OpenSSL's a2i_IPADDRESS reads it), else NIL."
+  (let* ((n (length hostname))
+         (text (if (and (> n 2) (char= #\[ (char hostname 0))
+                        (char= #\] (char hostname (1- n))))
+                   (subseq hostname 1 (1- n))
+                   hostname))
+         (ip (%a2i-ipaddress text)))
+    (%err-clear-error)
+    (unless (cffi:null-pointer-p ip)
+      (%asn1-octet-string-free ip)
+      text)))
+
+(defun %certificate-names-host-p (x509 hostname)
+  "True when the certificate X509 names HOSTNAME. An IP address literal must be
+one of its IP address entries (X509_check_ip_asc); a DNS name one of its DNS
+names, or its subject CN when it has none (X509_check_host: RFC 6125, a
+wildcard only as a whole leftmost label)."
+  (prog1 (let ((ip (%ip-address-text hostname)))
+           (if ip
+               (= 1 (%x509-check-ip-asc x509 ip 0))
+               (cffi:with-foreign-string ((name size) hostname :encoding :utf-8)
+                 (= 1 (%x509-check-host x509 name (1- size)
+                                        +x509-check-flag-no-partial-wildcards+
+                                        (cffi:null-pointer))))))
+    (%err-clear-error)))
+
 (defun ssl-verify-peer (ssl hostname &key (mode :required))
-  "Check the server of SSL after its handshake, as cl+ssl checks a client
-stream. MODE :REQUIRED needs a certificate, :OPTIONAL accepts none, NIL checks
-nothing. Then SSL-VERIFY-RESULT must be X509_V_OK and, given HOSTNAME, the
-certificate must name it (CL+SSL:VERIFY-HOSTNAME). → T, or signals
-SSL-VERIFY-ERROR."
+  "Check the server of SSL after its handshake. MODE :REQUIRED needs a
+certificate, :OPTIONAL accepts none, NIL checks nothing. Then
+SSL-VERIFY-RESULT must be X509_V_OK and, given HOSTNAME, the certificate must
+name it: an IP address literal by an IP address entry, a DNS name by
+OpenSSL's X509_check_host (RFC 6125; since 3.5.9.19, before: cl+ssl's
+VERIFY-HOSTNAME, which also read the CN of a certificate with DNS names and let
+a wildcard match an IP address). → T, or signals SSL-VERIFY-ERROR."
   (check-type mode (member nil :required :optional))
   (when mode
     (let ((x509 (%ssl-get1-peer-certificate ssl)))
@@ -215,11 +260,11 @@ SSL-VERIFY-ERROR."
                (unless (eql code +x509-v-ok+)
                  (error 'ssl-verify-error :hostname hostname :code code
                                           :reason (verify-error-string code))))
-             (when (and hostname (not (cffi:null-pointer-p x509)))
-               (handler-case (cl+ssl:verify-hostname x509 hostname)
-                 (error (e)
-                   (error 'ssl-verify-error :hostname hostname
-                                            :reason (princ-to-string e))))))
+             (when (and hostname (not (cffi:null-pointer-p x509))
+                        (not (%certificate-names-host-p x509 hostname)))
+               (error 'ssl-verify-error
+                      :hostname hostname
+                      :reason (format nil "the certificate does not name ~a" hostname))))
         (unless (cffi:null-pointer-p x509)
           (%x509-free x509)))))
   t)

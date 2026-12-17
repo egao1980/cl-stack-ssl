@@ -1,19 +1,19 @@
 ;;; cl-repo.lock -- auto-generated, do not edit
 ((:system "bordeaux-threads" :version "0.9.4" :index-digest
-  "sha256:d8a0e4c91b78100a7b11595c2b954ab34c0ed2650686bedf5ee3b6b6fcb446f3"
+  "sha256:15f113bba08e33a834563003cc0c292b46efdca7d0e8e036a6558258268f4270"
   :registry "https://ghcr.io")
- (:system "cffi" :version "0.24.1.86.2" :index-digest
-  "sha256:0b19c001408d49904736607d0b6a49b1edacd5f38c7cb0878a090893f6384076"
+ (:system "cffi" :version "0.24.1.98" :index-digest
+  "sha256:014eb9c54c4cd1e4a2bd7611cee6b80881a1a72a6a1874cb5009e77c1f2a9d94"
   :registry "https://ghcr.io")
  (:system "cl+ssl" :version "e9de2ca650137bc92d1ac32224165354b3bd820d"
   :index-digest
   "sha256:c029df06c1e939686fea9f7b2e143820a335b5e180a7a5af5fe4c7ae7805cd6f"
   :registry "https://ghcr.io")
  (:system "cl-ppcre" :version "2.1.2" :index-digest
-  "sha256:87838d0bb421286e3e8797b5068f45750d1ff9c529af2758b5349731ea55ccdb"
+  "sha256:e42e6351e1bae1fd27c83ec90c69d38b89d1b5e8966bbc2926a7930d8ba4d35c"
   :registry "https://ghcr.io")
  (:system "dissect" :version "1.0.0" :index-digest
-  "sha256:ad260c48c9d7e7551f83c25d859ac1ad1c708e24c11ef727ddc675658f1b1d2c"
+  "sha256:64c43441ed71b129ec7972e9f62279bfdb0c781a1c95441e781be98732ad9c6b"
   :registry "https://ghcr.io")
  (:system "rove" :version "0.12.1" :index-digest
   "sha256:f7d536c18f0f80353ab8aa555fd58a2069c8386fc97c3b771ce7b6711a67786b"
@@ -21,10 +21,10 @@
  (:system "trivial-gray-streams" :version "2.1" :index-digest
   "sha256:3e24b9712a66f2325b95c553d2da0e975a3646751bb061076e1b3248e22a3534"
   :registry "https://ghcr.io")
- (:system "usocket" :version "0.9.0" :index-digest
-  "sha256:20d74ae1eeae322c28e5f417bfe5c30bf99c4abd50053207f073e2f4df7fe86d"
+ (:system "usocket" :version "0.9.0.2" :index-digest
+  "sha256:77d69802f4a391939b8919f34d50db46a911dd598a54ad07ccb7f42f6814d684"
   :registry "https://ghcr.io"))
 ;;; the project files this lock was resolved from
 (:inputs
  (("cl-stack-ssl.asd"
-   "sha256:989b10c5fdfc1949a2b838069d90b85dd637a0b25f335b117952b3861c4af1aa")))
+   "sha256:352c1d3ad964366033456253ea3ab22f9bbcd066bfb46bb46bc75a8a78b72067")))

@@ -77,4 +77,10 @@
            #:ssl-version-name
            #:ssl-cipher-name
            #:ssl-group-name
-           #:current-global-context))
+           #:current-global-context
+           #:make-tls-client-stream
+           #:tls-error
+           #:tls-error-hostname
+           #:tls-error-reason
+           #:tls-error-cause
+           #:tls-handshake-error))

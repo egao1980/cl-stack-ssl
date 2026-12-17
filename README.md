@@ -43,7 +43,7 @@ only when the store changes. Before 3.5.9.8 each process left a
 | Platform | Source |
 |----------|--------|
 | Linux / Unix | `ca-certificates.crt` / hashed `/etc/ssl/certs` (and siblings) |
-| macOS | Keychain anchors + user/admin trust settings (PEM fallback) |
+| macOS | Keychain anchors + certificates the user/admin trust settings make TLS roots (PEM fallback) |
 | Windows | CryptoAPI `ROOT` + OpenSSL 3.2+ `org.openssl.winstore:` |
 
 ```lisp
@@ -53,6 +53,14 @@ only when the store changes. Before 3.5.9.8 each process left a
 (cl-stack-ssl:ensure-system-cert-store) ; also run from ASDF load / ENSURE-SSL
 (cl-stack-ssl:ssl-ctx-use-system-cert-store ctx) ; extra SSL_CTX
 ```
+
+macOS trust settings (3.5.9.19, #58): each certificate is read with
+`SecTrustSettingsCopyTrustSettings` in the user, admin and system domains, in
+that order; the first domain with an entry for TLS decides. Only TrustRoot /
+TrustAsRoot (for every policy or the SSL policy, not limited to one host or
+app) puts it in the bundle. A root marked "Never Trust" (or Unspecified) is left
+out, also a system anchor; a certificate trusted for S/MIME only is left out.
+Before, every certificate with trust settings went in, whatever they said.
 
 Skip the load-time hook: `CL_STACK_SSL_NO_SYSTEM_CERTS=1` or
 `(setf cl-stack-ssl:*auto-system-cert-store* nil)` before load.
@@ -124,10 +132,12 @@ The foreign functions are defined here, so callers use no cl+ssl internals.
 | `cl+ssl-error` (3.5.9.16), a type | every cl+ssl condition, exported or not: catch a failed handshake with no `cl+ssl::` symbol |
 
 None of them locks: OpenSSL allows one thread at a time in an SSL object.
-`ssl-stream-handle` reads cl+ssl's `ssl-stream-handle` slot accessor, one of the
-cl+ssl internals it names (cl+ssl exports no accessor for it). Loading the system
-runs `check-ssl-io-surface`, which fails with a message naming anything missing:
-that accessor or one of the OpenSSL functions.
+`ssl-stream-handle` reads cl+ssl's `ssl-stream-handle` slot accessor (cl+ssl
+exports no accessor for it). Every cl+ssl internal this system uses (that
+accessor, the global context variables a saved image drops, the two condition
+types of `cl+ssl-error`) is in one list and looked up by name (3.5.9.19, #59).
+Loading the system runs `check-ssl-io-surface`, which fails with a message naming
+anything missing: one of those internals or one of the OpenSSL functions.
 
 ## Client handshake surface (3.5.9.15)
 
@@ -158,12 +168,44 @@ itself (TLS inside an https proxy tunnel). Read and write with `ssl-read` /
 | `make-memory-bio`, `bio-read`, `bio-write`, `bio-pending`, `bio-free` | `BIO_new(BIO_s_mem)`, `BIO_read`, `BIO_write`, `BIO_ctrl_pending`, `BIO_free` (BIO calls keep the error queue, 3.5.9.17) |
 | `ssl-set-hostname`, `ssl-set-alpn-protocols`, `ssl-selected-alpn-protocol` | SNI, `SSL_set_alpn_protos`, `SSL_get0_alpn_selected` |
 | `ssl-verify-result`, `verify-error-string` | `SSL_get_verify_result`, `X509_verify_cert_error_string` |
-| `ssl-verify-peer` (ssl hostname `:mode`) → T or `ssl-verify-error` (`-hostname`, `-code`, `-reason`) | cl+ssl's client check: certificate present (`:required`), verify result, `cl+ssl:verify-hostname` |
+| `ssl-verify-peer` (ssl hostname `:mode`) → T or `ssl-verify-error` (`-hostname`, `-code`, `-reason`) | cl+ssl's client check: certificate present (`:required`), verify result, host name by OpenSSL's `X509_check_host` (RFC 6125) or, for an IP address, `X509_check_ip_asc` (3.5.9.19; before: `cl+ssl:verify-hostname`) |
 
 On memory BIOs, flush the write BIO after each `ssl-connect` (a failed
 handshake leaves an alert there), then ask `ssl-get-error`: `bio-read` and
 `bio-write` leave the error queue alone, so `signal-ssl-io-error` still gets
 the reason (`wrong version number` from a non-TLS peer).
+
+## Client streams for wire clients (3.5.9.19)
+
+A database, cache, broker or mail client wraps its socket with one call. No
+cl+ssl symbol needed, and the server is checked unless the caller says not to.
+
+```lisp
+(handler-case
+    (cl-stack-ssl:make-tls-client-stream fd-or-socket-stream
+                                         :hostname "db.example.org"
+                                         :ca-file "/etc/db/ca.pem") ; optional
+  (cl-stack-ssl:ssl-verify-error (e)       ; chain or host name refused
+    (cl-stack-ssl:tls-error-reason e))
+  (cl-stack-ssl:tls-error (e)              ; any other TLS failure
+    (cl-stack-ssl:tls-error-cause e)))     ; cl+ssl's condition, or NIL
+```
+
+| Argument | |
+|--|--|
+| socket | a descriptor (stays yours to close) or a socket stream (closed with the TLS stream) |
+| `:hostname` | SNI and the name checked; an IP address literal is checked against the certificate's IP entries and sent as no SNI |
+| `:verify` | `:required` (default): a certificate that chains to a trusted CA and names the host; `:optional`: checked when sent; `nil`: nothing (the only way to skip it). With verification on, a missing `:hostname` is an error before any I/O |
+| `:ca-file` | trust only this PEM file, on a new context with the same TLS defaults |
+| `:context` | an `SSL_CTX` of yours (`cl+ssl:make-context`, client certificates), used as given |
+
+Returns a binary cl+ssl stream. Conditions: `tls-error` (readers
+`tls-error-hostname`, `tls-error-reason`, `tls-error-cause`) is the base;
+`ssl-verify-error` (certificate refused) and `tls-handshake-error` (non-TLS
+peer, no common version or suite, reset) are its kinds; `ssl-io-error` is one
+too. Socket conditions (timeouts, resets from io-socket) pass through. Reads and
+writes on the stream signal cl+ssl's own conditions: catch
+`(or cl-stack-ssl:tls-error cl-stack-ssl:cl+ssl-error)` for both.
 
 ## Calling OpenSSL encoders over CFFI
 

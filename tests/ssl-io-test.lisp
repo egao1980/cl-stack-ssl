@@ -74,6 +74,28 @@ here. → CLIENT-FN's value and SERVER-FN's (or the condition it signalled)."
   (ok (eq :want-read (ssl-error-name +ssl-error-want-read+)))
   (ok (null (ssl-error-name 99))))
 
+(deftest surface-check-names-a-missing-cl+ssl-internal
+  "#59: every cl+ssl internal is in one checked list; a missing one is named."
+  (let ((e (let ((cl-stack-ssl::*cl+ssl-internals*
+                   (append cl-stack-ssl::*cl+ssl-internals*
+                           '(("NO-SUCH-INTERNAL" :variable)))))
+             (handler-case (progn (check-ssl-io-surface) nil)
+               (error (e) e)))))
+    (ok e "the check fails")
+    (ok (and e (search "NO-SUCH-INTERNAL" (princ-to-string e))) "and names it"))
+  (ok (eq t (check-ssl-io-surface)) "the real list is complete"))
+
+(deftest src-names-no-cl+ssl-internal
+  "#59: cl+ssl internals are looked up through the checked list, never read as
+cl+ssl::name, so a renamed one cannot fail at read time or, for a SETF, make a
+new variable."
+  (let ((files (uiop:directory-files (asdf:system-relative-pathname "cl-stack-ssl" "src/")
+                                     (make-pathname :name :wild :type "lisp"))))
+    (ok (>= (length files) 8) "the sources are there")
+    (dolist (file files)
+      (ok (null (search "cl+ssl::" (uiop:read-file-string file) :test #'char-equal))
+          (file-namestring file)))))
+
 (deftest ssl-io-on-a-loopback-connection
   (multiple-value-bind (client server)
       (%call-with-tls-pair
