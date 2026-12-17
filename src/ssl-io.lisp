@@ -6,11 +6,12 @@
 ;;;
 ;;; The foreign functions are defined here, against the libssl / libcrypto
 ;;; that cl+ssl opened (the overlay, see cl-stack-ssl/paths), so callers need
-;;; no cl+ssl internal function. One cl+ssl internal is used: the SSL-STREAM
-;;; slot accessor that holds the SSL* of a stream made by
+;;; no cl+ssl internal function. One cl+ssl internal is used here: the
+;;; SSL-STREAM slot accessor that holds the SSL* of a stream made by
 ;;; CL+SSL:MAKE-SSL-CLIENT-STREAM or MAKE-SSL-SERVER-STREAM. cl+ssl exports no
 ;;; accessor for it. CHECK-SSL-IO-SURFACE runs when this file loads and fails
-;;; with a clear message if that accessor or a foreign function is missing.
+;;; with a clear message if it, another entry of *CL+SSL-INTERNALS* or a
+;;; foreign function is missing.
 
 ;;; SSL-ERROR-NAME reads these with #. inside CASE, so their values must exist
 ;;; at compile time. DEFCONSTANT alone does not promise that (CLHS: SBCL
@@ -55,28 +56,25 @@
 (cffi:defcfun ("i2d_X509" %i2d-x509) :int (x509 :pointer) (out :pointer))
 (cffi:defcfun ("X509_free" %x509-free) :void (x509 :pointer))
 
-;;; The one cl+ssl internal. Found by name at load, so a cl+ssl that renamed
-;;; it fails here instead of interning a new, undefined symbol.
+;;; The SSL-STREAM-HANDLE accessor, an entry of *CL+SSL-INTERNALS*
+;;; (internals.lisp), found by name at load.
 
 (defvar *ssl-stream-handle-symbol* nil
-  "CL+SSL::SSL-STREAM-HANDLE, the slot accessor holding a cl+ssl stream's SSL*.")
+  "cl+ssl's SSL-STREAM-HANDLE, the slot accessor holding a cl+ssl stream's SSL*.")
 
 (defun check-ssl-io-surface ()
-  "Signal an error naming what is missing unless cl+ssl's SSL-STREAM-HANDLE
-accessor (reader and SETF writer) and every OpenSSL function this surface calls
-are present. Runs when cl-stack-ssl loads. → T."
-  (let* ((package (find-package "CL+SSL"))
-         (sym (and package (find-symbol "SSL-STREAM-HANDLE" package)))
-         (missing '()))
-    (unless (and sym (fboundp sym) (fboundp `(setf ,sym)))
-      (push "cl+ssl::ssl-stream-handle (reader and setf)" missing))
+  "Signal an error naming what is missing unless every cl+ssl internal this
+system uses (*CL+SSL-INTERNALS*: the SSL-STREAM-HANDLE accessor, the global
+context variables, the condition types) and every OpenSSL function this
+surface calls are present. Runs when cl-stack-ssl loads. → T."
+  (let ((missing (%missing-cl+ssl-internals)))
     (dolist (name *ssl-io-foreign-functions*)
       (unless (cffi:foreign-symbol-pointer name)
-        (push (format nil "foreign function ~a" name) missing)))
+        (setf missing (append missing (list (format nil "foreign function ~a" name))))))
     (when missing
-      (error "cl-stack-ssl: the SSL I/O surface cannot work with this cl+ssl / ~
-OpenSSL; missing: ~{~a~^, ~}" (nreverse missing)))
-    (setf *ssl-stream-handle-symbol* sym)
+      (error "cl-stack-ssl: the SSL I/O surface cannot work with this cl+ssl / OpenSSL; missing: ~{~a~^, ~}"
+             missing))
+    (setf *ssl-stream-handle-symbol* (%cl+ssl-symbol "SSL-STREAM-HANDLE"))
     t))
 
 (check-ssl-io-surface)
@@ -97,10 +95,26 @@ neither shuts it down nor frees it, and freeing it with SSL-FREE is yours."
   "Every condition cl+ssl signals: a failed handshake (ssl-error-ssl,
 ssl-error-syscall), a refused chain (CL+SSL:SSL-ERROR-VERIFY), a host name
 mismatch, a missing server certificate. cl+ssl exports only some of them; a
-HANDLER-CASE clause on this type catches them all (#39)."
-  '(or cl+ssl::cl+ssl-error cl+ssl::hostname-verification-error))
+HANDLER-CASE clause on this type catches them all (#39). Not the conditions
+of this system: (OR TLS-ERROR CL+SSL-ERROR) catches both."
+  `(or ,(%cl+ssl-symbol "CL+SSL-ERROR")
+       ,(%cl+ssl-symbol "HOSTNAME-VERIFICATION-ERROR")))
 
-(define-condition ssl-io-error (error)
+(define-condition tls-error (error)
+  ((hostname :initarg :hostname :initform nil :reader tls-error-hostname
+             :documentation "The server's host name, or NIL.")
+   (reason :initarg :reason :initform nil :reader tls-error-reason
+           :documentation "Why, a string, or NIL.")
+   (cause :initarg :cause :initform nil :reader tls-error-cause
+          :documentation "The condition this one stands for (a cl+ssl one), or NIL."))
+  (:report (lambda (c s)
+             (format s "TLS failed~@[ with ~a~]~@[: ~a~]"
+                     (tls-error-hostname c) (tls-error-reason c))))
+  (:documentation "Base of the TLS conditions of this system (#60):
+TLS-HANDSHAKE-ERROR, SSL-VERIFY-ERROR (certificate or host name refused),
+SSL-IO-ERROR. Holds no key material."))
+
+(define-condition ssl-io-error (tls-error)
   ((operation :initarg :operation :initform nil :reader ssl-io-error-operation
               :documentation "The OpenSSL function that failed, a string.")
    (ret :initarg :ret :initform nil :reader ssl-io-error-ret
@@ -117,7 +131,7 @@ HANDLER-CASE clause on this type catches them all (#39)."
                      (ssl-error-name (ssl-io-error-code c))
                      (ssl-io-error-queue c))))
   (:documentation "An SSL call made through this surface failed. The error
-queue was drained into QUEUE."))
+queue was drained into QUEUE. A TLS-ERROR since 3.5.9.19."))
 
 (defun ssl-error-name (code)
   "SSL_get_error's CODE as a keyword such as :WANT-READ, or NIL if unknown."

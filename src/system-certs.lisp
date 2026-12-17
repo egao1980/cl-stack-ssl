@@ -125,28 +125,19 @@
 
 ;;; --- PEM encode ----------------------------------------------------------------
 
-(defparameter +base64-alphabet+
-  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+(cffi:defcfun ("EVP_EncodeBlock" %evp-encode-block) :int
+  (out :pointer) (in :pointer) (n :int))
 
 (defun %octets-to-base64 (octets)
-  (let* ((len (length octets))
-         (out (make-array (* 4 (ceiling len 3)) :element-type 'character
-                                                :fill-pointer 0)))
-    (labels ((enc (n)
-               (vector-push (char +base64-alphabet+ n) out)))
-      (loop for i from 0 below len by 3
-            for a = (aref octets i)
-            for b = (if (< (+ i 1) len) (aref octets (+ i 1)) nil)
-            for c = (if (< (+ i 2) len) (aref octets (+ i 2)) nil)
-            do (enc (ash a -2))
-               (enc (logior (ash (logand a 3) 4) (if b (ash b -4) 0)))
-               (if b
-                   (enc (logior (ash (logand b 15) 2) (if c (ash c -6) 0)))
-                   (vector-push #\= out))
-               (if c
-                   (enc (logand c 63))
-                   (vector-push #\= out))))
-    (coerce out 'string)))
+  "OCTETS in padded base64 (RFC 4648), by libcrypto's EVP_EncodeBlock (#59)."
+  (let ((n (length octets)))
+    (if (zerop n)
+        ""
+        (cffi:with-foreign-objects ((in :uint8 n) (out :uint8 (1+ (* 4 (ceiling n 3)))))
+          (dotimes (i n)
+            (setf (cffi:mem-aref in :uint8 i) (aref octets i)))
+          (let ((len (%evp-encode-block out in n)))
+            (cffi:foreign-string-to-lisp out :count len :encoding :ascii))))))
 
 (defun %der-to-pem (der)
   (with-output-to-string (s)
@@ -218,6 +209,47 @@ place, so a reader never sees a partial bundle."
             (delete-file tmp)))))
     (setf *exported-pem-path* path)))
 
+;;; --- macOS trust settings (#58) ------------------------------------------------
+;;;
+;;; SecTrustSettingsCopyCertificates returns every certificate that HAS trust
+;;; settings, whatever they say: "Never Trust", S/MIME only, one host only.
+;;; Each certificate is kept only when its settings make it a TLS anchor. The
+;;; user domain wins over the admin domain, which wins over the system domain;
+;;; a domain with no entry for TLS leaves the decision to the next. With no
+;;; decision, a system anchor (SecTrustCopyAnchorCertificates) stays and any
+;;; other certificate is left out. Go's crypto/x509 (root_darwin) reads the
+;;; settings the same way.
+
+(defun %trust-settings-verdict (entries)
+  "What one trust-settings domain says about a certificate for TLS. ENTRIES is
+that domain's trust-settings array as a list of plists, or :NONE when the
+domain has no settings for the certificate. An entry has :RESULT (the
+kSecTrustSettingsResult number, NIL when absent: TrustRoot), :POLICY (:SSL,
+:OTHER, or NIL for every policy) and :RESTRICTED (true when it names an
+application or a host / e-mail policy string). An empty array means \"always
+trust as root\". The first entry that applies to TLS decides.
+→ :TRUST (TrustRoot, TrustAsRoot), :DENY, :UNSPECIFIED, or NIL."
+  (cond ((eq entries :none) nil)
+        ((null entries) :trust)
+        (t (dolist (entry entries nil)
+             (unless (or (eq (getf entry :policy) :other)
+                         (getf entry :restricted))
+               (case (or (getf entry :result) 1)
+                 ((1 2) (return :trust))
+                 (3 (return :deny))
+                 (4 (return :unspecified))))))))
+
+(defun %keychain-anchor-p (verdicts anchorp)
+  "True when a certificate goes into the trust bundle. VERDICTS: the
+%TRUST-SETTINGS-VERDICT of the user, admin and system domains, in that order;
+the first that is not NIL decides, and only :TRUST keeps it (a Deny or an
+Unspecified override drops even a system anchor). No decision: keep it only
+when ANCHORP, a system anchor."
+  (let ((verdict (find-if-not #'null verdicts)))
+    (if verdict
+        (eq verdict :trust)
+        (and anchorp t))))
+
 ;;; --- macOS Keychain ------------------------------------------------------------
 
 #+darwin
@@ -252,11 +284,31 @@ place, so a reader never sees a partial bundle."
   (cffi:defcfun ("SecCertificateCopyData" %sec-certificate-copy-data) :pointer
     (cert :pointer))
 
+  (cffi:defcfun ("SecTrustSettingsCopyTrustSettings" %sec-trust-settings-copy-trust-settings)
+      :int32
+    (cert :pointer)
+    (domain :int32)
+    (settings :pointer))
+  (cffi:defcfun ("SecPolicyCopyProperties" %sec-policy-copy-properties) :pointer
+    (policy :pointer))
+  (cffi:defcfun ("CFDictionaryGetValue" %cf-dictionary-get-value) :pointer
+    (dictionary :pointer)
+    (key :pointer))
+  (cffi:defcfun ("CFNumberGetValue" %cf-number-get-value) :boolean
+    (number :pointer)
+    (type :long)
+    (out :pointer))
+  (cffi:defcfun ("CFStringCreateWithCString" %cf-string-create-with-c-string) :pointer
+    (allocator :pointer)
+    (string :string)
+    (encoding :uint32))
+  (cffi:defcfun ("CFEqual" %cf-equal) :boolean (a :pointer) (b :pointer))
   (defconstant +sec-trust-settings-domain-user+ 0)
   (defconstant +sec-trust-settings-domain-admin+ 1)
   (defconstant +err-sec-success+ 0)
-  (defconstant +err-sec-no-trust-settings+ -25263)
-
+  (defconstant +sec-trust-settings-domain-system+ 2)
+  (defconstant +cf-number-sint32-type+ 3)
+  (defconstant +cf-string-encoding-utf8+ #x08000100)
   (defun %cfdata-octets (data)
     (let* ((len (%cf-data-get-length data))
            (ptr (%cf-data-get-byte-ptr data))
@@ -272,47 +324,109 @@ place, so a reader never sees a partial bundle."
       (unwind-protect (%cfdata-octets data)
         (%cf-release data))))
 
-  (defun %cfarray-cert-ders (array)
-    (when (or (null array) (cffi:null-pointer-p array))
-      (return-from %cfarray-cert-ders nil))
-    (loop for i below (%cf-array-get-count array)
-          for der = (%sec-cert-der (%cf-array-get-value-at-index array i))
-          when der collect der))
-
-  (defun %copy-anchor-ders ()
+  (defun %cf-constant (name)
+    "Value of the CFStringRef global NAME of Security.framework, or a null pointer."
+    (let ((p (cffi:foreign-symbol-pointer name)))
+      (if p (cffi:mem-ref p :pointer) (cffi:null-pointer))))
+  (defun %ssl-policy-p (policy)
+    "True when POLICY, a SecPolicyRef, is the SSL policy (kSecPolicyAppleSSL)."
+    (let ((properties (%sec-policy-copy-properties policy)))
+      (unless (cffi:null-pointer-p properties)
+        (unwind-protect
+             (let ((oid (%cf-dictionary-get-value properties (%cf-constant "kSecPolicyOid")))
+                   (ssl (%cf-constant "kSecPolicyAppleSSL")))
+               (and (not (cffi:null-pointer-p oid))
+                    (not (cffi:null-pointer-p ssl))
+                    (%cf-equal oid ssl)))
+          (%cf-release properties)))))
+  (defparameter *trust-settings-keys*
+    '(:result "kSecTrustSettingsResult"
+      :policy "kSecTrustSettingsPolicy"
+      :policy-string "kSecTrustSettingsPolicyString"
+      :application "kSecTrustSettingsApplication")
+    "Keys of a trust-settings dictionary (CFSTR macros in SecTrustSettings.h).")
+  (defun %call-with-trust-settings-keys (fn)
+    "Call FN with a plist of CFStrings for *TRUST-SETTINGS-KEYS*; release them."
+    (let ((keys (loop for (key name) on *trust-settings-keys* by #'cddr
+                      append (list key (%cf-string-create-with-c-string
+                                        (cffi:null-pointer) name +cf-string-encoding-utf8+)))))
+      (unwind-protect (funcall fn keys)
+        (loop for (nil value) on keys by #'cddr
+              unless (cffi:null-pointer-p value)
+                do (%cf-release value)))))
+  (defun %trust-settings-entry (dictionary keys)
+    "One trust-settings CFDictionary as the plist %TRUST-SETTINGS-VERDICT reads."
+    (flet ((value (key)
+             (let ((v (%cf-dictionary-get-value dictionary (getf keys key))))
+               (unless (cffi:null-pointer-p v) v))))
+      (let ((result (value :result))
+            (policy (value :policy)))
+        (list :result (and result
+                           (cffi:with-foreign-object (n :int32)
+                             (and (%cf-number-get-value result +cf-number-sint32-type+ n)
+                                  (cffi:mem-ref n :int32))))
+              :policy (and policy (if (%ssl-policy-p policy) :ssl :other))
+              :restricted (and (or (value :policy-string) (value :application)) t)))))
+  (defun %certificate-trust-settings (cert domain keys)
+    "CERT's trust settings in DOMAIN as a list of entries, or :NONE when it has
+none there (or they cannot be read)."
     (cffi:with-foreign-object (out :pointer)
-      (let ((status (%sec-trust-copy-anchor-certificates out)))
-        (unless (= status +err-sec-success+)
-          (return-from %copy-anchor-ders nil))
+      (setf (cffi:mem-ref out :pointer) (cffi:null-pointer))
+      (let ((array (and (= (%sec-trust-settings-copy-trust-settings cert domain out)
+                           +err-sec-success+)
+                        (cffi:mem-ref out :pointer))))
+        (if (or (null array) (cffi:null-pointer-p array))
+            :none
+            (unwind-protect
+                 (loop for i below (%cf-array-get-count array)
+                       collect (%trust-settings-entry
+                                (%cf-array-get-value-at-index array i) keys))
+              (%cf-release array))))))
+  (defun %keychain-certificate-trusted-p (cert anchorp keys)
+    "True when CERT is a TLS anchor by its user, admin and system trust settings
+(%KEYCHAIN-ANCHOR-P). ANCHORP: it is a system anchor."
+    (%keychain-anchor-p
+     (loop for domain in (list +sec-trust-settings-domain-user+
+                               +sec-trust-settings-domain-admin+
+                               +sec-trust-settings-domain-system+)
+           collect (%trust-settings-verdict (%certificate-trust-settings cert domain keys)))
+     anchorp))
+  (defun %map-certificate-array (copy fn)
+    "Call FN on each SecCertificateRef of the CFArray COPY makes (COPY: a function
+of an out pointer → OSStatus), then release the array. Nothing on failure."
+    (cffi:with-foreign-object (out :pointer)
+      (setf (cffi:mem-ref out :pointer) (cffi:null-pointer))
+      (when (= (funcall copy out) +err-sec-success+)
         (let ((array (cffi:mem-ref out :pointer)))
-          (unwind-protect (%cfarray-cert-ders array)
-            (%cf-release array))))))
-
-  (defun %copy-trust-settings-ders (domain)
-    (cffi:with-foreign-object (out :pointer)
-      (let ((status (%sec-trust-settings-copy-certificates domain out)))
-        (cond
-          ((= status +err-sec-success+)
-           (let ((array (cffi:mem-ref out :pointer)))
-             (unwind-protect (%cfarray-cert-ders array)
-               (%cf-release array))))
-          ((= status +err-sec-no-trust-settings+)
-           nil)
-          (t nil)))))
-
+          (unless (cffi:null-pointer-p array)
+            (unwind-protect
+                 (dotimes (i (%cf-array-get-count array))
+                   (funcall fn (%cf-array-get-value-at-index array i)))
+              (%cf-release array)))))))
   (defun %export-keychain-pem ()
     (%ensure-darwin-security)
-    (let* ((ders (append (%copy-anchor-ders)
-                         (%copy-trust-settings-ders +sec-trust-settings-domain-admin+)
-                         (%copy-trust-settings-ders +sec-trust-settings-domain-user+)))
-           ;; Dedup identical DER blobs (anchors often overlap trust-settings).
-           (unique (remove-duplicates ders :test #'equalp)))
-      (unless unique
-        (return-from %export-keychain-pem nil))
-      (let ((path (%store-pem-bundle unique)))
-        `(:source :keychain
-          :path ,(%native-path path)
-          :count ,(length unique))))))
+    (let ((ders '()))
+      (%call-with-trust-settings-keys
+       (lambda (keys)
+         (flet ((collect (anchorp)
+                  (lambda (cert)
+                    (when (%keychain-certificate-trusted-p cert anchorp keys)
+                      (let ((der (%sec-cert-der cert)))
+                        (when der (push der ders)))))))
+           (%map-certificate-array #'%sec-trust-copy-anchor-certificates (collect t))
+           (dolist (domain (list +sec-trust-settings-domain-admin+
+                                 +sec-trust-settings-domain-user+))
+             (%map-certificate-array
+              (lambda (out) (%sec-trust-settings-copy-certificates domain out))
+              (collect nil))))))
+      ;; Dedup identical DER blobs (anchors often overlap trust-settings).
+      (let ((unique (remove-duplicates (nreverse ders) :test #'equalp :from-end t)))
+        (unless unique
+          (return-from %export-keychain-pem nil))
+        (let ((path (%store-pem-bundle unique)))
+          `(:source :keychain
+            :path ,(%native-path path)
+            :count ,(length unique)))))))
 
 ;;; --- Windows ROOT store --------------------------------------------------------
 
@@ -408,11 +522,9 @@ place, so a reader never sees a partial bundle."
 
 (defun %global-ssl-ctx ()
   (cl+ssl:ensure-initialized)
-  (let ((sym (find-symbol "*SSL-GLOBAL-CONTEXT*" :cl+ssl)))
-    (unless (and sym (boundp sym) (symbol-value sym))
+  (or (%cl+ssl-value "*SSL-GLOBAL-CONTEXT*")
       (error 'system-cert-store-error
-             :message "cl+ssl global SSL_CTX is not initialized"))
-    (symbol-value sym)))
+             :message "cl+ssl global SSL_CTX is not initialized")))
 
 (defun %resolve-ctx (context)
   (cond
@@ -433,6 +545,23 @@ place, so a reader never sees a partial bundle."
           (setf *staged-ssl-cert-file* path)
           (setf *staged-ssl-cert-dir* path)))))
 
+(cffi:defcfun ("SSL_CTX_load_verify_locations" %ssl-ctx-load-verify-locations) :int
+  (ctx :pointer) (file :pointer) (dir :pointer))
+
+(defun %load-verify-location (ctx path &key directory)
+  "SSL_CTX_load_verify_locations: add the CA file PATH, a native namestring (with
+DIRECTORY, a hashed CA directory), to CTX's trust store. Signals
+SYSTEM-CERT-STORE-ERROR when OpenSSL rejects it."
+  (cffi:foreign-funcall "ERR_clear_error" :void)
+  (cffi:with-foreign-string (p path)
+    (unless (= 1 (if directory
+                     (%ssl-ctx-load-verify-locations ctx (cffi:null-pointer) p)
+                     (%ssl-ctx-load-verify-locations ctx p (cffi:null-pointer))))
+      (cffi:foreign-funcall "ERR_clear_error" :void)
+      (error 'system-cert-store-error
+             :message (format nil "OpenSSL rejected the CA ~:[file~;directory~] ~a"
+                              directory path)))))
+
 (defun %apply-descriptor (ctx descriptor &key setenv)
   (let ((source (getf descriptor :source))
         (path (getf descriptor :path))
@@ -442,7 +571,7 @@ place, so a reader never sees a partial bundle."
        (unless (and path (uiop:file-exists-p path))
          (error 'system-cert-store-error
                 :message (format nil "CA file missing: ~A" path)))
-       (cl+ssl::ssl-ctx-set-verify-location ctx path)
+       (%load-verify-location ctx path)
        (when setenv
          (%stage-cert-env "SSL_CERT_FILE" path))
        descriptor)
@@ -450,7 +579,7 @@ place, so a reader never sees a partial bundle."
        (unless (and path (uiop:directory-exists-p path))
          (error 'system-cert-store-error
                 :message (format nil "CA directory missing: ~A" path)))
-       (cl+ssl::ssl-ctx-set-verify-location ctx path)
+       (%load-verify-location ctx path :directory t)
        (when setenv
          (%stage-cert-env "SSL_CERT_DIR" path))
        descriptor)

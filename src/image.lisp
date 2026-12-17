@@ -28,10 +28,9 @@
 global SSL_CTX, SSL_METHOD and Lisp BIO method, the applied store, the exported
 PEM file and the staged SSL_CERT_FILE / SSL_CERT_DIR. The next TLS use
 initializes cl+ssl from scratch."
-  (setf cl+ssl::*ssl-global-context* nil
-        cl+ssl::*ssl-global-method* nil
-        cl+ssl::*bio-lisp-method* nil
-        *system-cert-store* nil
+  (dolist (name '("*SSL-GLOBAL-CONTEXT*" "*SSL-GLOBAL-METHOD*" "*BIO-LISP-METHOD*"))
+    (setf (%cl+ssl-value name) nil))
+  (setf *system-cert-store* nil
         *exported-pem-path* nil
         *staged-ssl-cert-file* nil
         *staged-ssl-cert-dir* nil)
