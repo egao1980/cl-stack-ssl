@@ -168,7 +168,7 @@ itself (TLS inside an https proxy tunnel). Read and write with `ssl-read` /
 | `make-memory-bio`, `bio-read`, `bio-write`, `bio-pending`, `bio-free` | `BIO_new(BIO_s_mem)`, `BIO_read`, `BIO_write`, `BIO_ctrl_pending`, `BIO_free` (BIO calls keep the error queue, 3.5.9.17) |
 | `ssl-set-hostname`, `ssl-set-alpn-protocols`, `ssl-selected-alpn-protocol` | SNI, `SSL_set_alpn_protos`, `SSL_get0_alpn_selected` |
 | `ssl-verify-result`, `verify-error-string` | `SSL_get_verify_result`, `X509_verify_cert_error_string` |
-| `ssl-verify-peer` (ssl hostname `:mode`) → T or `ssl-verify-error` (`-hostname`, `-code`, `-reason`) | cl+ssl's client check: certificate present (`:required`), verify result, host name by OpenSSL's `X509_check_host` (RFC 6125) or, for an IP address, `X509_check_ip_asc` (3.5.9.19; before: `cl+ssl:verify-hostname`) |
+| `ssl-verify-peer` (ssl hostname `:mode`) → T or `ssl-verify-error` (`-hostname`, `-code`, `-reason`) | cl+ssl's client check: certificate present (`:required`, `:chain`), host name skipped under `:chain` (3.5.9.20), verify result, host name by OpenSSL's `X509_check_host` (RFC 6125) or, for an IP address, `X509_check_ip_asc` (3.5.9.19; before: `cl+ssl:verify-hostname`) |
 
 On memory BIOs, flush the write BIO after each `ssl-connect` (a failed
 handshake leaves an alert there), then ask `ssl-get-error`: `bio-read` and
@@ -195,9 +195,22 @@ cl+ssl symbol needed, and the server is checked unless the caller says not to.
 |--|--|
 | socket | a descriptor (stays yours to close) or a socket stream (closed with the TLS stream) |
 | `:hostname` | SNI and the name checked; an IP address literal is checked against the certificate's IP entries and sent as no SNI |
-| `:verify` | `:required` (default): a certificate that chains to a trusted CA and names the host; `:optional`: checked when sent; `nil`: nothing (the only way to skip it). With verification on, a missing `:hostname` is an error before any I/O |
+| `:verify` | `:required` (default): a certificate that chains to a trusted CA and names the host; `:optional`: checked when sent; `:chain` (3.5.9.20): a certificate that chains to a trusted CA, host name not checked; `nil`: nothing (the only way to skip it). With `:required` or `:optional`, a missing `:hostname` is an error before any I/O; `:chain` needs none (one given still goes out as SNI) |
 | `:ca-file` | trust only this PEM file, on a new context with the same TLS defaults |
 | `:context` | an `SSL_CTX` of yours (`cl+ssl:make-context`, client certificates), used as given |
+
+**Chain only (`:verify :chain`, 3.5.9.20).** Like libmysqlclient `VERIFY_CA`
+or libpq `sslmode=verify-ca`. It trusts *every* certificate the trusted CAs
+issued, for any host. Use it with a private CA that signs only the one service
+you talk to, whose certificate names no host (MySQL's auto-generated server
+certificate and its `ca.pem`):
+
+```lisp
+(cl-stack-ssl:make-tls-client-stream fd :verify :chain :ca-file "/var/lib/mysql/ca.pem")
+```
+
+Never with the OS trust store: any server holding any public certificate would
+pass. There, keep `:required`.
 
 Returns a binary cl+ssl stream. Conditions: `tls-error` (readers
 `tls-error-hostname`, `tls-error-reason`, `tls-error-cause`) is the base;

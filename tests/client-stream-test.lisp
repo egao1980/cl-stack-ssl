@@ -95,6 +95,36 @@ read \"ping\", answer \"pong\"."
     (ok (eql 18 (ssl-verify-error-code e)) "X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT")
     (ok (stringp (tls-error-reason e)))))
 
+(deftest client-stream-chain-only-skips-the-name
+  ;; :verify :chain (#63): the chain is checked, the host name is not
+  (flet ((chain (&rest args)
+           (%with-loopback #'%tls-pong
+                           (lambda (s) (apply #'%client s :verify :chain
+                                                          :ca-file (%cert "server.crt") args)))))
+    (ok (equal "pong" (chain :hostname "example.org"))
+        "good chain, wrong name: accepted under :chain")
+    (ok (equal "pong" (chain :hostname "10.0.0.1")) "another IP address too")
+    (ok (equal "pong" (chain)) "no host name needed")
+    (ok (typep (%with-loopback #'%tls-pong
+                               (lambda (s) (%client s :verify :required :hostname "example.org"
+                                                      :ca-file (%cert "server.crt"))))
+               'ssl-verify-error)
+        "the same server under :required: the name check fails")))
+
+(deftest client-stream-chain-only-checks-the-chain
+  ;; no CA file: the OS trust store does not hold the test certificate
+  (let ((e (%with-loopback #'%tls-pong
+                           (lambda (s) (%client s :verify :chain :hostname "localhost")))))
+    (ok (typep e 'ssl-verify-error) "untrusted chain refused under :chain")
+    (ok (eql 18 (ssl-verify-error-code e)) "X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT"))
+  (ok (typep (%with-loopback #'%tls-pong (lambda (s) (%client s :verify :chain)))
+             'ssl-verify-error)
+      "and with no host name")
+  (ok (typep (%with-loopback #'%tls-pong
+                             (lambda (s) (%client s :verify :required :hostname "localhost")))
+             'ssl-verify-error)
+      "untrusted chain refused under :required"))
+
 (deftest client-stream-verify-off-only-when-asked
   (ok (equal "pong" (%with-loopback #'%tls-pong
                                     (lambda (s) (%client s :verify nil))))
