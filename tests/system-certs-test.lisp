@@ -1,7 +1,7 @@
 (in-package #:cl-stack-ssl/tests)
 
 (defun %env (name)
-  (let ((value (uiop:getenv name)))
+  (let ((value (cl-stack-ssl::%env name)))
     (when (and value (plusp (length value)))
       value)))
 
@@ -10,12 +10,12 @@
     (unwind-protect
          (progn
            (if value
-               (setf (uiop:getenv name) value)
-               (setf (uiop:getenv name) ""))
+               (setf (cl-stack-ssl::%env name) value)
+               (setf (cl-stack-ssl::%env name) ""))
            (funcall fn))
       (if old
-          (setf (uiop:getenv name) old)
-          (setf (uiop:getenv name) "")))))
+          (setf (cl-stack-ssl::%env name) old)
+          (setf (cl-stack-ssl::%env name) "")))))
 
 (defun %source-of (descriptors source)
   (find source descriptors :key (lambda (d) (getf d :source))))
@@ -245,7 +245,7 @@ POLICY :SSL or :BASIC, a policy string HOST) and read it back as an entry."
           (ok (equal (namestring (cffi:foreign-library-pathname lib)) (namestring ssl))
               "libssl is the overlay's")
           ;; the overlay's libcrypto answers (OpenSSL 3)
-          (ok (<= #x30000000 (cffi:foreign-funcall "OpenSSL_version_num" :unsigned-long)))))))
+          (ok (<= #x30000000 (%foreign-funcall-overlay "OpenSSL_version_num" :unsigned-long)))))))
 
 ;;; #34: the exported trust store is one content-addressed file per store
 ;;; content, reused by every process, instead of a new temp file each time.

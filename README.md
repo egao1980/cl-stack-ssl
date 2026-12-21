@@ -82,6 +82,21 @@ LibreSSL, and `SSL_CTX_new` faulted. A reload drops cl+ssl's global context:
 call `(cl-stack-ssl:restore-ssl-state)` after it to get the trust store and
 TLS defaults back.
 
+**ABCL (since 3.5.9.21, #65).** On ABCL CFFI's `:DEFAULT` resolves a symbol
+from the JVM process before the libraries CFFI loaded, and macOS Java has
+already loaded the system LibreSSL (`libcrypto.46`), which answers to the same
+names as OpenSSL 3. `cl-stack-ssl/paths` therefore leaves
+`:cl+ssl-foreign-libs-already-loaded` off until cl+ssl is loaded there, so
+cl+ssl binds its crypto functions to the overlay's `libcrypto` record, and
+cl-stack-ssl's own calls pass the overlay library explicitly
+(`src/internals.lisp`). `cl+ssl:stream-fd` on ABCL returns the Lisp stream
+instead of reflecting into Java sockets (JDK 17+ hides the descriptor): cl+ssl
+uses a Lisp BIO, so the raw `ssl-read` / `ssl-write` surface on a cl+ssl
+stream is for descriptor BIOs; use cl+ssl's stream I/O or `make-memory-bio` on
+ABCL. Staging `SSL_CERT_FILE` / `SSL_CERT_DIR` goes through libc because
+`(setf uiop:getenv)` is not implemented on ABCL. A cl+ssl fasl compiled by an
+older cl-stack-ssl is detected at load and recompiled from source.
+
 CCL saved images on macOS work since 3.5.9.13. CCL reopens a saved image's
 libraries newest first, so Security.framework (and its LibreSSL) came back
 before the overlay and OpenSSL calls went to LibreSSL. A dump hook now reopens

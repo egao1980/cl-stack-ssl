@@ -71,6 +71,8 @@
                        :verify-mode cl+ssl:+ssl-verify-none+))
 
 (deftest handshake-surface-on-a-descriptor
+  #+abcl (skip "ABCL has no file descriptor for a socket stream; memory-bios-carry-a-handshake covers the client SSL* surface")
+  #-abcl
   (let ((ctx (%trusting-context)))
     (unwind-protect
          (multiple-value-bind (client server)
@@ -96,6 +98,8 @@
       (cl+ssl:ssl-ctx-free ctx))))
 
 (deftest verify-peer-refuses-an-untrusted-chain
+  #+abcl (skip "ABCL has no file descriptor for a socket stream; memory-bios-carry-a-handshake covers SSL-VERIFY-PEER")
+  #-abcl
   (let ((ctx (cl+ssl:make-context :verify-mode cl+ssl:+ssl-verify-none+)))
     (unwind-protect
          (let ((client (%call-with-raw-client

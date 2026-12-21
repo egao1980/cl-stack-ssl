@@ -58,34 +58,51 @@ they hold the overlay's files.")
 NIL when cl+ssl uses other libraries."
   *overlay-libraries*)
 
-(defun %define-and-open (macro path)
-  "Point cl+ssl's library record at PATH with cl+ssl/config's MACRO (it takes an
-unevaluated path) and open that record now, by its absolute path."
+(defun %define-library-paths (macro path)
+  "Point cl+ssl's library record at PATH with cl+ssl/config's MACRO (it takes
+an unevaluated path). → the CFFI library records it defined."
   (let ((before (cffi:list-foreign-libraries :loaded-only nil)))
     (eval (list (find-symbol macro "CL+SSL/CONFIG") (namestring path)))
-    (dolist (lib (set-difference (cffi:list-foreign-libraries :loaded-only nil) before))
-      (let ((name (cffi:foreign-library-name lib)))
-        (cffi:load-foreign-library name)
-        (setf *overlay-libraries* (append (remove name *overlay-libraries*) (list name)))))))
+    (set-difference (cffi:list-foreign-libraries :loaded-only nil) before)))
+
+(defun %record-overlay-libraries (names)
+  (dolist (name names)
+    (setf *overlay-libraries* (append (remove name *overlay-libraries*) (list name)))))
 
 (defun pin-cl+ssl-libraries ()
   "Make cl+ssl use the overlay's OpenSSL. Returns the libssl path, or NIL when
 there is no overlay. A warning says so when cl+ssl was loaded earlier: its
 libraries are already chosen.
 
-The overlay libraries are opened here, by absolute path, and cl+ssl is told
-they are loaded (:cl+ssl-foreign-libs-already-loaded), so neither loading
-cl+ssl nor cl+ssl:reload closes and reopens them (#38). Reopening libssl on
-macOS let SBCL re-link its functions to the system LibreSSL, which
-Security.framework loads for the trust store, and SSL_CTX_new faulted."
+On SBCL, CCL and ECL the overlay libraries are opened here, by absolute path,
+and cl+ssl is told they are loaded (:cl+ssl-foreign-libs-already-loaded), so
+neither loading cl+ssl nor cl+ssl:reload closes and reopens them (#38).
+Reopening libssl on macOS let SBCL re-link its functions to the system
+LibreSSL, which Security.framework loads for the trust store, and SSL_CTX_new
+faulted.
+
+On ABCL the paths are only defined and the feature is left off: cl+ssl then
+loads the records itself and binds its crypto functions to libcrypto instead
+of CFFI's :DEFAULT, which resolves the JVM's process-global LibreSSL first
+(#65). cl-stack-ssl/image.lisp sets the feature once cl+ssl is loaded, so a
+later reload still leaves the libraries open."
   (multiple-value-bind (ssl crypto) (overlay-library-files)
     (when ssl
       (if (find-package "CL+SSL")
           (warn "cl+ssl was loaded before cl-stack-ssl; it keeps the OpenSSL it found, not ~A" ssl)
-          (progn
-            (%define-and-open "DEFINE-LIBCRYPTO-PATH" crypto)
-            (%define-and-open "DEFINE-LIBSSL-PATH" ssl)
-            (pushnew :cl+ssl-foreign-libs-already-loaded *features*)))
+          (let ((records (append (%define-library-paths "DEFINE-LIBCRYPTO-PATH" crypto)
+                                 (%define-library-paths "DEFINE-LIBSSL-PATH" ssl))))
+            (if (member :abcl *features*)
+                (%record-overlay-libraries
+                 (mapcar #'cffi:foreign-library-name records))
+                (progn
+                  (%record-overlay-libraries
+                   (mapcar (lambda (record)
+                             (let ((name (cffi:foreign-library-name record)))
+                               (cffi:load-foreign-library name)
+                               name))
+                           records))
+                  (pushnew :cl+ssl-foreign-libs-already-loaded *features*)))))
       ssl)))
 
 (defun overlay-libraries-open-p ()

@@ -1,5 +1,14 @@
 (in-package #:cl-stack-ssl)
 
+#+abcl
+(defmethod cl+ssl:stream-fd ((stream system::socket-stream))
+  "STREAM itself: ABCL on JDK 17+ no longer exposes the Java socket's file
+descriptor to cl+ssl's reflection. cl+ssl's method then warns and returns NIL,
+which fails a bordeaux-threads thread and callers that pass the result to
+SSL_set_fd. The documented fallback is the stream itself: cl+ssl uses a Lisp
+BIO for it (#65)."
+  stream)
+
 ;; defparameter: SBCL DEFCONSTANT on strings trips DEFCONSTANT-UNEQL on reload
 ;; (compile-time vs load-time string objects are EQUAL but not EQL).
 (defparameter +openssl-version+

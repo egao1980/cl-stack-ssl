@@ -6,7 +6,7 @@
 ;;; SSL_CTX_new faulted. The bundled OpenSSL must stay bound after a reload.
 
 (defun %openssl-version-string ()
-  (cffi:foreign-funcall "OpenSSL_version" :int 0 :string))
+  (%foreign-funcall-overlay "OpenSSL_version" :int 0 :string))
 
 (defun %expected-version-p (string before)
   "STRING is BEFORE, the OpenSSL this process loaded, and the overlay's release

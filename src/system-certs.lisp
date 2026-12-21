@@ -42,10 +42,30 @@
     "/etc/pki/tls/certs"
     "/system/etc/security/cacerts"))
 
+#+abcl
+(cffi:defcfun ("getenv" %libc-getenv) :pointer (name :string))
+
+#+abcl
+(cffi:defcfun ("setenv" %libc-setenv) :int (name :string) (value :string)
+  (overwrite :int))
+
 (defun %env (name)
+  #+abcl
+  (let ((pointer (%libc-getenv name)))
+    (when (and pointer (not (cffi:null-pointer-p pointer)))
+      (let ((value (cffi:foreign-string-to-lisp pointer)))
+        (when (plusp (length value)) value))))
+  #-abcl
   (let ((value (uiop:getenv name)))
     (when (and value (plusp (length value)))
       value)))
+
+(defun (setf %env) (value name)
+  "Set environment variable NAME to VALUE, a string (empty clears it). ABCL
+has no (SETF UIOP:GETENV); set the libc environment there, which is what
+OpenSSL reads."
+  #+abcl (progn (%libc-setenv name (or value "") 1) value)
+  #-abcl (progn (setf (uiop:getenv name) value) value))
 
 (defun %parse-path (path)
   (cond
@@ -125,8 +145,11 @@
 
 ;;; --- PEM encode ----------------------------------------------------------------
 
-(cffi:defcfun ("EVP_EncodeBlock" %evp-encode-block) :int
+(defcfun-overlay :crypto ("EVP_EncodeBlock" %evp-encode-block) :int
   (out :pointer) (in :pointer) (n :int))
+
+(defcfun-overlay :crypto ("SHA256" %sha256) :pointer
+  (data :pointer) (len :size) (md :pointer))
 
 (defun %octets-to-base64 (octets)
   "OCTETS in padded base64 (RFC 4648), by libcrypto's EVP_EncodeBlock (#59)."
@@ -176,7 +199,7 @@ ROOT). NIL: the user cache directory, $XDG_CACHE_HOME/cl-stack-ssl/
     (cffi:with-foreign-objects ((in :uint8 (max n 1)) (md :uint8 32))
       (dotimes (i n)
         (setf (cffi:mem-aref in :uint8 i) (char-code (char string i))))
-      (cffi:foreign-funcall "SHA256" :pointer in :size n :pointer md :pointer)
+      (%sha256 in n md)
       (with-output-to-string (s)
         (dotimes (i 32)
           (format s "~(~2,'0x~)" (cffi:mem-aref md :uint8 i)))))))
@@ -486,14 +509,14 @@ of an out pointer → OSStatus), then release the array. Nothing on failure."
 ;;; --- OpenSSL store URI (Windows winstore) --------------------------------------
 
 (defun %ssl-ctx-load-verify-store (ctx uri)
-  (let ((ptr (cffi:foreign-symbol-pointer "SSL_CTX_load_verify_store")))
+  (let ((ptr (%overlay-foreign-symbol-pointer "SSL_CTX_load_verify_store")))
     (unless ptr
       (return-from %ssl-ctx-load-verify-store nil))
     (= 1 (cffi:foreign-funcall-pointer ptr () :pointer ctx :string uri :int))))
 
 (defun %winstore-available-p ()
   (and (or (member :win32 *features*) (member :windows *features*))
-       (not (null (cffi:foreign-symbol-pointer "SSL_CTX_load_verify_store")))))
+       (not (null (%overlay-foreign-symbol-pointer "SSL_CTX_load_verify_store")))))
 
 ;;; --- Discover / apply ----------------------------------------------------------
 
@@ -539,25 +562,25 @@ of an out pointer → OSStatus), then release the array. Nothing on failure."
   "Export PATH as NAME (SSL_CERT_FILE / SSL_CERT_DIR) unless the user set NAME."
   (let ((file-p (string= name "SSL_CERT_FILE")))
     (unless (%user-env name (if file-p *staged-ssl-cert-file* *staged-ssl-cert-dir*))
-      (setf (uiop:getenv name) path
-            (uiop:getenv (concatenate 'string "CL_STACK_SSL_STAGED_" name)) path)
+      (setf (%env name) path
+            (%env (concatenate 'string "CL_STACK_SSL_STAGED_" name)) path)
       (if file-p
           (setf *staged-ssl-cert-file* path)
           (setf *staged-ssl-cert-dir* path)))))
 
-(cffi:defcfun ("SSL_CTX_load_verify_locations" %ssl-ctx-load-verify-locations) :int
+(defcfun-overlay :ssl ("SSL_CTX_load_verify_locations" %ssl-ctx-load-verify-locations) :int
   (ctx :pointer) (file :pointer) (dir :pointer))
 
 (defun %load-verify-location (ctx path &key directory)
   "SSL_CTX_load_verify_locations: add the CA file PATH, a native namestring (with
 DIRECTORY, a hashed CA directory), to CTX's trust store. Signals
 SYSTEM-CERT-STORE-ERROR when OpenSSL rejects it."
-  (cffi:foreign-funcall "ERR_clear_error" :void)
+  (%err-clear-error)
   (cffi:with-foreign-string (p path)
     (unless (= 1 (if directory
                      (%ssl-ctx-load-verify-locations ctx (cffi:null-pointer) p)
                      (%ssl-ctx-load-verify-locations ctx p (cffi:null-pointer))))
-      (cffi:foreign-funcall "ERR_clear_error" :void)
+      (%err-clear-error)
       (error 'system-cert-store-error
              :message (format nil "OpenSSL rejected the CA ~:[file~;directory~] ~a"
                               directory path)))))
