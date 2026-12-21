@@ -42,3 +42,73 @@ cl-stack-ssl uses.")
 
 (defun (setf %cl+ssl-value) (value name)
   (setf (symbol-value (%cl+ssl-symbol name)) value))
+
+;;; OpenSSL calls bound to the overlay. On ABCL CFFI's :DEFAULT resolves a
+;;; symbol from the JVM process before any library CFFI loaded; macOS Java has
+;;; already loaded the system LibreSSL (libcrypto.46), which answers to the
+;;; same names as OpenSSL 3 (#65). There the cl+ssl/config library records
+;;; hold the overlay files (paths.lisp), so pass them as :LIBRARY. Elsewhere
+;;; CFFI's default lookup finds the overlay as before.
+
+#+abcl
+(defun %overlay-library-symbols ()
+  "The CFFI names of cl+ssl/config's libcrypto and libssl records, in load
+order, on ABCL; NIL elsewhere."
+  (remove nil (list (find-symbol "LIBCRYPTO" "CL+SSL/CONFIG")
+                    (find-symbol "LIBSSL" "CL+SSL/CONFIG"))))
+
+#+abcl
+(defmacro defcfun-overlay (which name-and-options return-type &body args)
+  "CFFI DEFCFUN of an OpenSSL function of the overlay: WHICH :CRYPTO or :SSL.
+On ABCL pass that library record as :LIBRARY so the call does not resolve to
+the JVM's process-global LibreSSL; elsewhere plain CFFI:DEFCFUN."
+  (let ((library (ecase which
+                   (:crypto (find-symbol "LIBCRYPTO" "CL+SSL/CONFIG"))
+                   (:ssl (find-symbol "LIBSSL" "CL+SSL/CONFIG")))))
+    `(cffi:defcfun ,(append name-and-options (list :library library))
+         ,return-type ,@args)))
+
+#-abcl
+(defmacro defcfun-overlay (which name-and-options return-type &body args)
+  (declare (ignore which))
+  `(cffi:defcfun ,name-and-options ,return-type ,@args))
+
+#+abcl
+(defun %overlay-foreign-symbol-pointer (name)
+  "Foreign pointer of OpenSSL function or global NAME in the overlay, or NIL.
+On ABCL look in each loaded overlay library record; elsewhere CFFI's default."
+  (let ((libs (and (cl-stack-ssl/paths:overlay-libraries)
+                   (%overlay-library-symbols))))
+    (if libs
+        (loop for lib in libs
+              for pointer = (and (cffi:foreign-library-loaded-p lib)
+                                 (cffi:foreign-symbol-pointer name :library lib))
+              when pointer return pointer)
+        (cffi:foreign-symbol-pointer name))))
+
+#-abcl
+(defun %overlay-foreign-symbol-pointer (name)
+  (cffi:foreign-symbol-pointer name))
+
+(defcfun-overlay :crypto ("ERR_clear_error" %err-clear-error) :void)
+
+#+abcl
+(defun %initialize-cl+ssl-detecting-a-stale-fasl ()
+  "Initialize cl+ssl. A cl+ssl fasl compiled before cl-stack-ssl 3.5.9.21
+stopped setting :cl+ssl-foreign-libs-already-loaded on ABCL has its crypto
+functions on CFFI's :DEFAULT, which resolves the JVM's process-global
+LibreSSL: initialization fails. Load cl+ssl's ffi.lisp (the file with that
+read-time conditional) from source, drop its stale fasl so the next process
+compiles it fresh, and try again; on a fresh fasl this is a no-op (#65)."
+  (let ((failure (handler-case (progn (cl+ssl:ensure-initialized) nil)
+                   (error (e) e))))
+    (when failure
+      (let* ((source (asdf:system-relative-pathname "cl+ssl" "src/ffi.lisp"))
+             (fasl (asdf:compile-file-pathname* source)))
+        (load source :verbose nil :print nil)
+        (when (probe-file fasl) (delete-file fasl)))
+      (cl+ssl:ensure-initialized)))
+  t)
+
+#+abcl
+(%initialize-cl+ssl-detecting-a-stale-fasl)

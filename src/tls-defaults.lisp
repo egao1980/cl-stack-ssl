@@ -35,17 +35,17 @@ APPLY-TLS-DEFAULTS to cl+ssl's global SSL_CTX.")
 (defconstant +ssl-ctrl-set-max-proto-version+ 124)
 (defconstant +ssl-ctrl-get-min-proto-version+ 130)
 
-(cffi:defcfun ("SSL_CTX_ctrl" %ssl-ctx-ctrl) :long
+(defcfun-overlay :ssl ("SSL_CTX_ctrl" %ssl-ctx-ctrl) :long
   (ctx :pointer) (cmd :int) (larg :long) (parg :pointer))
-(cffi:defcfun ("SSL_CTX_set_cipher_list" %ssl-ctx-set-cipher-list) :int
+(defcfun-overlay :ssl ("SSL_CTX_set_cipher_list" %ssl-ctx-set-cipher-list) :int
   (ctx :pointer) (list :string))
-(cffi:defcfun ("SSL_CTX_get_ciphers" %ssl-ctx-get-ciphers) :pointer (ctx :pointer))
-(cffi:defcfun ("OPENSSL_sk_num" %sk-num) :int (sk :pointer))
-(cffi:defcfun ("OPENSSL_sk_value" %sk-value) :pointer (sk :pointer) (i :int))
-(cffi:defcfun ("SSL_CIPHER_get_name" %ssl-cipher-get-name) :string (cipher :pointer))
-(cffi:defcfun ("SSL_get_current_cipher" %ssl-get-current-cipher) :pointer (ssl :pointer))
-(cffi:defcfun ("SSL_get_version" %ssl-get-version) :string (ssl :pointer))
-(cffi:defcfun ("SSL_get0_group_name" %ssl-get0-group-name) :pointer (ssl :pointer))
+(defcfun-overlay :ssl ("SSL_CTX_get_ciphers" %ssl-ctx-get-ciphers) :pointer (ctx :pointer))
+(defcfun-overlay :crypto ("OPENSSL_sk_num" %sk-num) :int (sk :pointer))
+(defcfun-overlay :crypto ("OPENSSL_sk_value" %sk-value) :pointer (sk :pointer) (i :int))
+(defcfun-overlay :ssl ("SSL_CIPHER_get_name" %ssl-cipher-get-name) :string (cipher :pointer))
+(defcfun-overlay :ssl ("SSL_get_current_cipher" %ssl-get-current-cipher) :pointer (ssl :pointer))
+(defcfun-overlay :ssl ("SSL_get_version" %ssl-get-version) :string (ssl :pointer))
+(defcfun-overlay :ssl ("SSL_get0_group_name" %ssl-get0-group-name) :pointer (ssl :pointer))
 
 (defun %tls-defaults-fail (what)
   (error 'tls-defaults-error

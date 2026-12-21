@@ -27,12 +27,14 @@
 (defmethod trivial-gray-streams:stream-finish-output ((s %broken-io)) nil)
 
 (deftest lisp-bio-error-reaches-openssl-error-queue
+  #+abcl (skip "cffi-abcl's variadic foreign-funcall corrupts ERR_set_error's %s argument")
+  #-abcl
   (testing "a failing Lisp stream under a client handshake: an error that names the Lisp error"
     (let ((text (handler-case
                     (progn (cl+ssl:make-ssl-client-stream (make-instance '%broken-io)
                                                           :verify nil
                                                           :unwrap-stream-p nil)
-                           nil)
+                      nil)
                   (error (e) (princ-to-string e)))))
       (ok (stringp text) "the handshake signals an error")
       (ok (and text (search "in the Lisp BIO: peer gone (write)" text))

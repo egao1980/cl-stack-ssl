@@ -40,21 +40,20 @@
     "SSL_get1_peer_certificate" "SSL_get_verify_result" "i2d_X509" "X509_free")
   "OpenSSL functions this surface calls.")
 
-(cffi:defcfun ("SSL_read" %ssl-read) :int (ssl :pointer) (buf :pointer) (num :int))
-(cffi:defcfun ("SSL_write" %ssl-write) :int (ssl :pointer) (buf :pointer) (num :int))
-(cffi:defcfun ("SSL_get_error" %ssl-get-error) :int (ssl :pointer) (ret :int))
-(cffi:defcfun ("SSL_pending" %ssl-pending) :int (ssl :pointer))
-(cffi:defcfun ("SSL_shutdown" %ssl-shutdown) :int (ssl :pointer))
-(cffi:defcfun ("SSL_free" %ssl-free) :void (ssl :pointer))
-(cffi:defcfun ("SSL_ctrl" %ssl-ctrl) :long (ssl :pointer) (cmd :int) (larg :long) (parg :pointer))
-(cffi:defcfun ("ERR_get_error" %err-get-error) :unsigned-long)
-(cffi:defcfun ("ERR_clear_error" %err-clear-error) :void)
-(cffi:defcfun ("ERR_error_string_n" %err-error-string-n) :void
+(defcfun-overlay :ssl ("SSL_read" %ssl-read) :int (ssl :pointer) (buf :pointer) (num :int))
+(defcfun-overlay :ssl ("SSL_write" %ssl-write) :int (ssl :pointer) (buf :pointer) (num :int))
+(defcfun-overlay :ssl ("SSL_get_error" %ssl-get-error) :int (ssl :pointer) (ret :int))
+(defcfun-overlay :ssl ("SSL_pending" %ssl-pending) :int (ssl :pointer))
+(defcfun-overlay :ssl ("SSL_shutdown" %ssl-shutdown) :int (ssl :pointer))
+(defcfun-overlay :ssl ("SSL_free" %ssl-free) :void (ssl :pointer))
+(defcfun-overlay :ssl ("SSL_ctrl" %ssl-ctrl) :long (ssl :pointer) (cmd :int) (larg :long) (parg :pointer))
+(defcfun-overlay :crypto ("ERR_get_error" %err-get-error) :unsigned-long)
+(defcfun-overlay :crypto ("ERR_error_string_n" %err-error-string-n) :void
   (e :unsigned-long) (buf :pointer) (len :size))
-(cffi:defcfun ("SSL_get1_peer_certificate" %ssl-get1-peer-certificate) :pointer (ssl :pointer))
-(cffi:defcfun ("SSL_get_verify_result" %ssl-get-verify-result) :long (ssl :pointer))
-(cffi:defcfun ("i2d_X509" %i2d-x509) :int (x509 :pointer) (out :pointer))
-(cffi:defcfun ("X509_free" %x509-free) :void (x509 :pointer))
+(defcfun-overlay :ssl ("SSL_get1_peer_certificate" %ssl-get1-peer-certificate) :pointer (ssl :pointer))
+(defcfun-overlay :ssl ("SSL_get_verify_result" %ssl-get-verify-result) :long (ssl :pointer))
+(defcfun-overlay :crypto ("i2d_X509" %i2d-x509) :int (x509 :pointer) (out :pointer))
+(defcfun-overlay :crypto ("X509_free" %x509-free) :void (x509 :pointer))
 
 ;;; The SSL-STREAM-HANDLE accessor, an entry of *CL+SSL-INTERNALS*
 ;;; (internals.lisp), found by name at load.
@@ -69,7 +68,7 @@ context variables, the condition types) and every OpenSSL function this
 surface calls are present. Runs when cl-stack-ssl loads. → T."
   (let ((missing (%missing-cl+ssl-internals)))
     (dolist (name *ssl-io-foreign-functions*)
-      (unless (cffi:foreign-symbol-pointer name)
+      (unless (%overlay-foreign-symbol-pointer name)
         (setf missing (append missing (list (format nil "foreign function ~a" name))))))
     (when missing
       (error "cl-stack-ssl: the SSL I/O surface cannot work with this cl+ssl / OpenSSL; missing: ~{~a~^, ~}"

@@ -9,36 +9,36 @@
 (defconstant +select-all+ #x87 "OSSL_KEYMGMT_SELECT_ALL")
 
 (defun %keygen (type)
-  (cffi:foreign-funcall "EVP_PKEY_Q_keygen" :pointer (cffi:null-pointer)
-                        :pointer (cffi:null-pointer) :string type :pointer))
+  (%foreign-funcall-overlay "EVP_PKEY_Q_keygen" :pointer (cffi:null-pointer)
+                                                :pointer (cffi:null-pointer) :string type :pointer))
 
 (defun %encode (pkey output-type structure)
   "OSSL_ENCODER_to_bio of PKEY. → its return, the bytes written, the error
 queue's first code. The context keeps the OUTPUT-TYPE and STRUCTURE pointers
 (it does not copy them): the C strings live until the context is freed."
-  (cffi:foreign-funcall "ERR_clear_error" :void)
+  (%foreign-funcall-overlay "ERR_clear_error" :void)
   (cffi:with-foreign-strings ((type output-type) (struct structure))
-    (let ((ctx (cffi:foreign-funcall "OSSL_ENCODER_CTX_new_for_pkey"
-                                     :pointer pkey :int +select-all+
-                                     :pointer type :pointer struct
-                                     :pointer (cffi:null-pointer) :pointer))
-          (bio (cffi:foreign-funcall "BIO_new" :pointer
-                                     (cffi:foreign-funcall "BIO_s_mem" :pointer)
-                                     :pointer)))
+    (let ((ctx (%foreign-funcall-overlay "OSSL_ENCODER_CTX_new_for_pkey"
+                                         :pointer pkey :int +select-all+
+                                         :pointer type :pointer struct
+                                         :pointer (cffi:null-pointer) :pointer))
+          (bio (%foreign-funcall-overlay "BIO_new" :pointer
+                                         (%foreign-funcall-overlay "BIO_s_mem" :pointer)
+                                         :pointer)))
       (unwind-protect
-           (values (cffi:foreign-funcall "OSSL_ENCODER_to_bio" :pointer ctx :pointer bio :int)
+           (values (%foreign-funcall-overlay "OSSL_ENCODER_to_bio" :pointer ctx :pointer bio :int)
                    ;; BIO_CTRL_PENDING
-                   (cffi:foreign-funcall "BIO_ctrl" :pointer bio :int 10 :long 0
-                                                    :pointer (cffi:null-pointer) :long)
-                   (cffi:foreign-funcall "ERR_peek_error" :unsigned-long))
-        (cffi:foreign-funcall "OSSL_ENCODER_CTX_free" :pointer ctx :void)
-        (cffi:foreign-funcall "BIO_free" :pointer bio :int)))))
+                   (%foreign-funcall-overlay "BIO_ctrl" :pointer bio :int 10 :long 0
+                                                        :pointer (cffi:null-pointer) :long)
+                   (%foreign-funcall-overlay "ERR_peek_error" :unsigned-long))
+        (%foreign-funcall-overlay "OSSL_ENCODER_CTX_free" :pointer ctx :void)
+        (%foreign-funcall-overlay "BIO_free" :pointer bio :int)))))
 
 (defun %call-with-key (type fn)
   (let ((pkey (%keygen type)))
     (assert (not (cffi:null-pointer-p pkey)) () "no ~a key" type)
     (unwind-protect (funcall fn pkey)
-      (cffi:foreign-funcall "EVP_PKEY_free" :pointer pkey :void))))
+      (%foreign-funcall-overlay "EVP_PKEY_free" :pointer pkey :void))))
 
 (deftest-parametrize encoder-writes-pkcs8
     ((type output-type)
