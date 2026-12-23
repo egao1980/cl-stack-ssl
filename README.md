@@ -22,6 +22,14 @@ depends on stock [cl+ssl](https://github.com/cl-plus-ssl/cl-plus-ssl) for the Li
 
 Optional diagnostic: `(cl-stack-ssl:ensure-ssl)` → `(values t "3.5.9")`.
 
+Use `(cl-stack-ssl:openssl-library :crypto)` or
+`(cl-stack-ssl:openssl-library :ssl)` for the loaded CFFI library name.
+Pass it as the `:library` argument to `cffi:foreign-symbol-pointer`.
+`(cl-stack-ssl:openssl-library-pathname :ssl)` returns the path CFFI
+currently records, including after a bundle has reopened its libraries.
+Both functions accept `:ssl` and `:crypto` and signal an error if the
+selected library is unavailable.
+
 Loading the system first points cl+ssl at the overlay's `libssl` / `libcrypto` (system `cl-stack-ssl/paths`, loaded before cl+ssl), so a distro or Homebrew OpenSSL never wins. This matters on macOS, where Homebrew's `openssl` is now OpenSSL 4, which removed functions cl+ssl calls (`ASN1_STRING_data`). Set `CL_STACK_SSL_SYSTEM_OPENSSL=1` to use the system library instead. If cl+ssl was loaded before cl-stack-ssl, its choice stands and a warning says so.
 
 Package versions are `<openssl>[.<packaging revision>]`: 3.5.9.1 ships OpenSSL 3.5.9.

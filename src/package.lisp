@@ -2,6 +2,8 @@
   (:use #:cl)
   (:export #:+openssl-version+
            #:ensure-ssl
+           #:openssl-library
+           #:openssl-library-pathname
            #:*auto-system-cert-store*
            #:*system-cert-store*
            #:system-cert-store-error
