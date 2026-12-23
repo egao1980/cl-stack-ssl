@@ -48,6 +48,22 @@ and on macOS the system LibreSSL answers to the same names."
            (cffi:foreign-symbol-pointer "SSL_CTX_new")
            t)))
 
+(defun openssl-library (which)
+  "Return the loaded CFFI library name for :SSL or :CRYPTO.
+Use the live record, including after a saved image has been restored."
+  (let ((name (ecase which (:ssl "LIBSSL") (:crypto "LIBCRYPTO"))))
+    (or (loop for lib in (cffi:list-foreign-libraries :loaded-only t)
+              for id = (cffi:foreign-library-name lib)
+              when (and (symbolp id)
+                        (string= name (symbol-name id))
+                        (eq (symbol-package id) (find-package :cl+ssl/config)))
+                return id)
+        (error "No loaded cl+ssl CFFI library for ~S." which))))
+
+(defun openssl-library-pathname (which)
+  "The pathname CFFI currently records for :SSL or :CRYPTO."
+  (cffi:foreign-library-pathname (openssl-library which)))
+
 (defun restore-ssl-state ()
   "When a saved image starts: forget what the saving process left (in case no
 dump hook ran), then install the OS trust store on a new global SSL_CTX unless

@@ -1,5 +1,18 @@
 (in-package #:cl-stack-ssl/tests)
 
+(deftest loaded-openssl-libraries
+  (dolist (which '(:crypto :ssl))
+    (let* ((library (openssl-library which))
+           (path (openssl-library-pathname which)))
+      (ok (and (symbolp library) (cffi:foreign-library-loaded-p library)))
+      (ok (and (pathnamep path) (equal path (cffi:foreign-library-pathname library))))
+      (ok (cffi:foreign-symbol-pointer
+           (ecase which (:crypto "EVP_sha256") (:ssl "SSL_CTX_new"))
+           :library library))
+      (when (cl-stack-ssl/paths:overlay-libraries)
+        (ok (member library (cl-stack-ssl/paths:overlay-libraries))))))
+  (ok (signals (openssl-library :unknown))))
+
 ;;; Saved images (src/image.lisp, #23): no foreign pointer of the saving
 ;;; process survives into the image.
 
