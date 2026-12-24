@@ -50,7 +50,7 @@
   :components ((:file "paths")))
 
 (defsystem "cl-stack-ssl/tests"
-  :depends-on ("cl-stack-ssl" "rove" "usocket" "bordeaux-threads" "trivial-gray-streams")
+  :depends-on ("cl-stack-ssl" (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2") "usocket" "bordeaux-threads" "trivial-gray-streams")
   :pathname "tests"
   :serial t
   :components ((:file "package")
