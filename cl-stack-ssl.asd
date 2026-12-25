@@ -1,5 +1,5 @@
 (defsystem "cl-stack-ssl"
-  :version "3.5.9.25"
+  :version "3.5.9.26"
   :description "OpenSSL native overlays for cl-stack; depends on stock cl+ssl"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -53,7 +53,7 @@
 
 (defsystem "cl-stack-ssl/rules"
   :description "cl-stack-ssl's rules as policies (#81, #84) and the generator of their plain-CL form in src/; tests only, cl-stack-ssl does not load it"
-  :depends-on ("cl-stack-ssl" (:version "policy-protocol" "0.7.1"))
+  :depends-on ("cl-stack-ssl" (:version "policy-protocol" "0.8.0"))
   :pathname "rules"
   :serial t
   :components ((:file "trust-settings")
