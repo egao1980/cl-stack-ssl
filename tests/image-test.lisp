@@ -152,10 +152,14 @@ entry point prints whether a trust store was installed."
 (deftest saved-image-starts-without-libcrypto
   #-(or sbcl ccl) (skip "the saved-image test starts its child with SBCL or CCL")
   #+(or sbcl ccl)
-  (multiple-value-bind (saved log run run-err) (%run-saved-image #'%closed-libraries-script)
-    (ok saved (format nil "the child saved an executable (~a)" log))
-    (when saved
-      (ok (equal "started" run)
-          (format nil "the image starts and installs no trust store: ~a~a" run run-err))
-      (ok (not (search "cl-stack-ssl" run-err))
-          (format nil "no warning when TLS is simply not loaded: ~a" run-err)))))
+  (if (and (member :ccl *features*) (null (cl-stack-ssl/paths:overlay-libraries)))
+      ;; #57: CCL with a system OpenSSL (Homebrew's is OpenSSL 4, not a
+      ;; supported target) segfaults closing libssl + libcrypto before the dump.
+      (skip "CCL with no overlay: closing a system libssl + libcrypto before a dump is not supported (#57)")
+      (multiple-value-bind (saved log run run-err) (%run-saved-image #'%closed-libraries-script)
+        (ok saved (format nil "the child saved an executable (~a)" log))
+        (when saved
+          (ok (equal "started" run)
+              (format nil "the image starts and installs no trust store: ~a~a" run run-err))
+          (ok (not (search "cl-stack-ssl" run-err))
+              (format nil "no warning when TLS is simply not loaded: ~a" run-err))))))
