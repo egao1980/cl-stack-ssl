@@ -1,5 +1,5 @@
 (defsystem "cl-stack-ssl"
-  :version "3.5.9.24"
+  :version "3.5.9.25"
   :description "OpenSSL native overlays for cl-stack; depends on stock cl+ssl"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -9,6 +9,8 @@
   :pathname "src"
   :components ((:file "package")
                (:file "internals")
+               (:file "trust-rules")
+               (:file "verify-rules")
                (:file "system-certs")
                (:file "image")
                (:file "ssl-io")
@@ -49,12 +51,23 @@
   :pathname "src"
   :components ((:file "paths")))
 
+(defsystem "cl-stack-ssl/rules"
+  :description "cl-stack-ssl's rules as policies (#81, #84) and the generator of their plain-CL form in src/; tests only, cl-stack-ssl does not load it"
+  :depends-on ("cl-stack-ssl" (:version "policy-protocol" "0.7.1"))
+  :pathname "rules"
+  :serial t
+  :components ((:file "trust-settings")
+               (:file "verify-mode")
+               (:file "generate")))
+
 (defsystem "cl-stack-ssl/tests"
-  :depends-on ("cl-stack-ssl" (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2") "usocket" "bordeaux-threads" "trivial-gray-streams")
+  :depends-on ("cl-stack-ssl" "cl-stack-ssl/rules" (:version "logic-backend-datalog" "0.8.1") (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2") "usocket" "bordeaux-threads" "trivial-gray-streams")
   :pathname "tests"
   :serial t
   :components ((:file "package")
                (:file "system-certs-test")
+               (:file "trust-settings-test")
+               (:file "verify-mode-test")
                (:file "image-test")
                (:file "ssl-io-test")
                (:file "handshake-test")

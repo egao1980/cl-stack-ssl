@@ -70,6 +70,14 @@ app) puts it in the bundle. A root marked "Never Trust" (or Unspecified) is left
 out, also a system anchor; a certificate trusted for S/MIME only is left out.
 Before, every certificate with trust settings went in, whatever they said.
 
+Rules as policies (3.5.9.25, #81, #84): the trust-settings precedence and the
+checks each verify mode runs are written as `policy-protocol` policies in
+`rules/` (system `cl-stack-ssl/rules`) and shipped as the plain CL that
+`policy-to-lisp` makes of them (`src/trust-rules.lisp`,
+`src/verify-rules.lisp`). cl-stack-ssl does not load the logic stack. After
+changing a policy run `(cl-stack-ssl/rules:write-generated-rules)` and commit
+both; a test fails while a generated file is out of date.
+
 Skip the load-time hook: `CL_STACK_SSL_NO_SYSTEM_CERTS=1` or
 `(setf cl-stack-ssl:*auto-system-cert-store* nil)` before load.
 

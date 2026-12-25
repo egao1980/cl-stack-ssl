@@ -242,6 +242,19 @@ DER as one certificate."
     (unwind-protect (%certificate-names-host-p x509 host)
       (%x509-free x509))))
 
+(defun %verify-check-p (check mode &key hostname certificate (decide #'%verify-mode-decision))
+  "True when verify MODE (NIL :REQUIRED :OPTIONAL :CHAIN) runs CHECK:
+:CHAIN the chain result (any check at all), :CERTIFICATE a certificate is
+needed, :HOST the certificate must name HOSTNAME (given HOSTNAME and a
+CERTIFICATE presented), :HOSTNAME the caller must give HOSTNAME. DECIDE maps
+the facts to :PERMIT (run it) or another effect (default: the generated
+rules, src/verify-rules.lisp, from rules/verify-mode.lisp)."
+  (check-type check (member :chain :certificate :host :hostname))
+  (eq :permit
+      (funcall decide (append (list (list :check check) (list :mode (or mode :none)))
+                              (when hostname (list (list :hostname)))
+                              (when certificate (list (list :certificate)))))))
+
 (defun ssl-verify-peer (ssl hostname &key (mode :required))
   "Check the server of SSL after its handshake. MODE :REQUIRED needs a
 certificate, :OPTIONAL accepts none, :CHAIN needs a certificate and checks its
@@ -257,18 +270,18 @@ trusts every certificate the trusted CAs issued, whatever host it names: use
 it only with a private CA that signs the one service you connect to, never
 with the OS trust store's public CAs. → T, or signals SSL-VERIFY-ERROR."
   (check-type mode (member nil :required :optional :chain))
-  (when mode
+  (when (%verify-check-p :chain mode)
     (let ((x509 (%ssl-get1-peer-certificate ssl)))
       (unwind-protect
-           (progn
-             (when (and (member mode '(:required :chain)) (cffi:null-pointer-p x509))
+           (let ((certificate (not (cffi:null-pointer-p x509))))
+             (when (and (not certificate) (%verify-check-p :certificate mode))
                (error 'ssl-verify-error :hostname hostname
                                         :reason "the server presented no certificate"))
              (let ((code (%ssl-get-verify-result ssl)))
                (unless (eql code +x509-v-ok+)
                  (error 'ssl-verify-error :hostname hostname :code code
                                           :reason (verify-error-string code))))
-             (when (and hostname (not (eq mode :chain)) (not (cffi:null-pointer-p x509))
+             (when (and (%verify-check-p :host mode :hostname hostname :certificate certificate)
                         (not (%certificate-names-host-p x509 hostname)))
                (error 'ssl-verify-error
                       :hostname hostname
