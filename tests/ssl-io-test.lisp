@@ -216,6 +216,119 @@ new variable."
          (back (cl-stack-ssl::%with-octets-pointer (p n) window
                  (cl-stack-ssl::%foreign-octets p n))))
     (ok (equalp #(7 6 5) back) (format nil "the displaced window: ~s" back))))
+;;; #69: raw SSL I/O on a cl+ssl stream on every Lisp. ABCL's cl+ssl stream
+;;; uses a Lisp BIO whose callbacks read the socket cl+ssl binds only inside
+;;; its own stream methods; CALL-WITH-SSL-STREAM-IO binds it for the extent of
+;;; FUNCTION (on a descriptor BIO it binds nothing). Same exchange as
+;;; ssl-io-on-a-loopback-connection, with no skip.
+(deftest ssl-stream-io-on-a-loopback-connection
+  (multiple-value-bind (client server)
+      (%call-with-tls-pair
+       (lambda (tls)
+         (let ((buf (make-array 4 :element-type '(unsigned-byte 8))))
+           (read-sequence buf tls)
+           (write-sequence (%bytes "pong") tls)
+           (force-output tls)
+           (%string buf)))
+       (lambda (tls)
+         (let ((buf (make-array 64 :element-type '(unsigned-byte 8)
+                                   :initial-element 0)))
+           (multiple-value-list
+            (call-with-ssl-stream-io
+             tls
+             (lambda (ssl)
+               (let ((out '()))
+                 (push (cffi:pointer-eq ssl (ssl-stream-handle tls)) out)
+                 (let ((msg (%bytes "xxpingxx")))
+                   (push (%retrying ssl (lambda () (ssl-write ssl msg :start 2 :end 6))) out))
+                 (let ((n (%retrying ssl (lambda () (ssl-read ssl buf :start 10)))))
+                   (push (if (plusp n) (%string (subseq buf 10 (+ 10 n))) n) out))
+                 (multiple-value-bind (ret err) (%retrying ssl (lambda () (ssl-read ssl buf)))
+                   (push (list ret err) out))
+                 (values (nreverse out) :second-value))))))))
+    (ok (equal "ping" server) (format nil "the server read ~s" server))
+    (destructuring-bind ((same-ssl wrote read eof) second) client
+      (ok same-ssl "FUNCTION gets the stream's SSL*")
+      (ok (eql 4 wrote) (format nil "ssl-write sent BUFFER[START,END): ~s" wrote))
+      (ok (equal "pong" read) (format nil "ssl-read got ~s" read))
+      (ok (and (<= (first eof) 0) (eq :zero-return (second eof)))
+          (format nil "close_notify reads as ~s" eof))
+      (ok (eq :second-value second) "FUNCTION's values are returned"))))
+
+(defun %reading-then-acking (n)
+  "Server function: read N octets, answer \"ok\". → the octets read, as a string."
+  (lambda (tls)
+    (let ((buf (make-array n :element-type '(unsigned-byte 8))))
+      (read-sequence buf tls)
+      (write-sequence (%bytes "ok") tls)
+      (force-output tls)
+      (%string buf))))
+
+(defun %await-ack (tls)
+  "Client side: read the server's \"ok\" through the cl+ssl stream, so the client
+closes only after the server has read (a close with unread octets may reset
+the connection first)."
+  (let ((ack (make-array 2 :element-type '(unsigned-byte 8))))
+    (read-sequence ack tls)
+    (%string ack)))
+
+(deftest ssl-stream-io-without-blocking
+  "BLOCKING NIL: a read with nothing to read answers WANT_READ at once, on a
+Lisp BIO too (cl+ssl's *bio-blockp*), instead of waiting for the peer."
+  #-(or abcl (and sbcl (not win32)))
+  (skip "BLOCKING applies to a Lisp BIO (ABCL); a descriptor BIO keeps its descriptor's mode, non-blocking only on SBCL outside Windows")
+  #+(or abcl (and sbcl (not win32)))
+  (multiple-value-bind (client server)
+      (%call-with-tls-pair
+       (%reading-then-acking 4)
+       (lambda (tls)
+         (let ((buf (make-array 16 :element-type '(unsigned-byte 8)))
+               (start (get-internal-real-time)))
+           (prog1
+               (call-with-ssl-stream-io
+                tls
+                (lambda (ssl)
+                  (let* ((ret (ssl-read ssl buf))
+                         (err (unless (plusp ret) (ssl-error-name (ssl-get-error ssl ret))))
+                         (seconds (/ (- (get-internal-real-time) start)
+                                     internal-time-units-per-second)))
+                    ;; let the server finish: it waits for these four octets
+                    (%retrying ssl (lambda () (ssl-write ssl (%bytes "ping"))))
+                    (list ret err seconds)))
+                :blocking nil)
+             (%await-ack tls)))))
+    (ok (equal "ping" server) (format nil "the server read ~s" server))
+    (destructuring-bind (ret err seconds) client
+      (ok (<= ret 0) (format nil "SSL_read returned ~s" ret))
+      (ok (eq :want-read err) (format nil "SSL_get_error: ~s" err))
+      (ok (< seconds 2) (format nil "answered in ~,2f s, not after a wait" seconds)))))
+
+(deftest with-ssl-stream-io-binds-the-ssl
+  "The macro form: (with-ssl-stream-io (ssl stream &key blocking) body...).
+Evaluated at run time so this file compiles before the macro exists."
+  (multiple-value-bind (client server)
+      (%call-with-tls-pair
+       (%reading-then-acking 2)
+       (lambda (tls)
+         (prog1
+             (funcall (eval '(lambda (tls)
+                              (with-ssl-stream-io (ssl tls :blocking t)
+                                (values (%retrying ssl (lambda () (ssl-write ssl (%bytes "hi"))))
+                                        (cffi:pointer-eq ssl (ssl-stream-handle tls))))))
+                      tls)
+           (%await-ack tls))))
+    (ok (equal "hi" server) (format nil "the server read ~s" server))
+    (ok (eql 2 client) (format nil "ssl-write in the body sent ~s octets" client))))
+
+(defvar *stream-io-sink* nil)
+
+(deftest ssl-stream-io-wants-a-cl+ssl-stream
+  (ok (signals (setf *stream-io-sink* (call-with-ssl-stream-io 42 #'identity)) 'type-error)
+      "not a stream: TYPE-ERROR")
+  (ok (signals (setf *stream-io-sink*
+                     (call-with-ssl-stream-io (make-string-input-stream "x") #'identity))
+               'type-error)
+      "a stream cl+ssl did not make: TYPE-ERROR"))
 
 (deftest ssl-io-error-reports
   (let ((c (make-condition 'ssl-io-error :operation "SSL_read" :ret -1

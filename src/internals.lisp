@@ -8,20 +8,32 @@
 
 (defparameter *cl+ssl-internals*
   '(("SSL-STREAM-HANDLE" :accessor)          ; the SSL* of a cl+ssl stream
+    ("SSL-STREAM-SOCKET" :accessor)          ; the Lisp stream under it
+    ("SSL-STREAM" :class)                    ; the class of cl+ssl streams
     ("*SSL-GLOBAL-CONTEXT*" :variable)       ; dropped before an image is saved
     ("*SSL-GLOBAL-METHOD*" :variable)
     ("*BIO-LISP-METHOD*" :variable)
+    ("*BIO-SOCKET*" :special)                ; read by the Lisp BIO callbacks (#69)
+    ("*BIO-BLOCKP*" :variable)               ; NIL: a Lisp BIO read does not wait
     ("CL+SSL-ERROR" :condition)              ; base of most cl+ssl conditions
     ("HOSTNAME-VERIFICATION-ERROR" :condition))
-  "Name and kind (:ACCESSOR, :VARIABLE, :CONDITION) of every cl+ssl internal
-cl-stack-ssl uses.")
+  "Name and kind (:ACCESSOR, :CLASS, :VARIABLE, :SPECIAL, :CONDITION) of every
+cl+ssl internal cl-stack-ssl uses. :SPECIAL is a special variable that may be
+unbound outside cl+ssl's own bindings.")
+
+(defun %special-variable-p (symbol)
+  "True when SYMBOL is proclaimed special: a LET of it is seen by SYMBOL-VALUE."
+  (handler-case (eql 0 (eval `(let ((,symbol 0)) (symbol-value ',symbol))))
+    (unbound-variable () nil)))
 
 (defun %cl+ssl-internal-present-p (name kind)
   (let ((sym (find-symbol name "CL+SSL")))
     (and sym
          (ecase kind
            (:accessor (and (fboundp sym) (fboundp `(setf ,sym))))
+           (:class (find-class sym nil))
            (:variable (boundp sym))
+           (:special (%special-variable-p sym))
            (:condition (let ((class (find-class sym nil)))
                          (and class (subtypep class 'condition))))))))
 

@@ -107,9 +107,11 @@ cl+ssl binds its crypto functions to the overlay's `libcrypto` record, and
 cl-stack-ssl's own calls pass the overlay library explicitly
 (`src/internals.lisp`). `cl+ssl:stream-fd` on ABCL returns the Lisp stream
 instead of reflecting into Java sockets (JDK 17+ hides the descriptor): cl+ssl
-uses a Lisp BIO, so the raw `ssl-read` / `ssl-write` surface on a cl+ssl
-stream is for descriptor BIOs; use cl+ssl's stream I/O or `make-memory-bio` on
-ABCL. Staging `SSL_CERT_FILE` / `SSL_CERT_DIR` goes through libc because
+uses a Lisp BIO, whose callbacks need the socket that cl+ssl binds only
+inside its own stream methods. Since 3.5.9.28 wrap raw `ssl-read` /
+`ssl-write` / `ssl-shutdown` calls on a cl+ssl stream in `with-ssl-stream-io`
+(#69); it binds nothing on a descriptor BIO, so the same code runs on every
+Lisp. Staging `SSL_CERT_FILE` / `SSL_CERT_DIR` goes through libc because
 `(setf uiop:getenv)` is not implemented on ABCL. A cl+ssl fasl compiled by an
 older cl-stack-ssl is detected at load and recompiled from source. Since
 3.5.9.24 a cl+ssl loaded before cl-stack-ssl (dexador does that) is moved to
@@ -144,20 +146,21 @@ around every SSL call and wait for the descriptor outside it (io-socket/tls).
 The foreign functions are defined here, so callers use no cl+ssl internals.
 
 ```lisp
-(let* ((tls (cl+ssl:make-ssl-client-stream fd :hostname "example.org"))
-       (ssl (cl-stack-ssl:ssl-stream-handle tls)))   ; the SSL*
-  (cl-stack-ssl:ssl-set-mode ssl (logior cl-stack-ssl:+ssl-mode-enable-partial-write+
-                                         cl-stack-ssl:+ssl-mode-accept-moving-write-buffer+))
-  (let ((ret (cl-stack-ssl:ssl-write ssl octets :start 0 :end n)))
-    (unless (plusp ret)
-      (case (cl-stack-ssl:ssl-error-name (cl-stack-ssl:ssl-get-error ssl ret))
-        ((:want-read :want-write) …)                  ; wait for the fd, retry
-        (t (cl-stack-ssl:signal-ssl-io-error ssl ret :operation "SSL_write"))))))
+(let ((tls (cl+ssl:make-ssl-client-stream fd :hostname "example.org")))
+  (cl-stack-ssl:with-ssl-stream-io (ssl tls)        ; the SSL*, on every Lisp
+    (cl-stack-ssl:ssl-set-mode ssl (logior cl-stack-ssl:+ssl-mode-enable-partial-write+
+                                           cl-stack-ssl:+ssl-mode-accept-moving-write-buffer+))
+    (let ((ret (cl-stack-ssl:ssl-write ssl octets :start 0 :end n)))
+      (unless (plusp ret)
+        (case (cl-stack-ssl:ssl-error-name (cl-stack-ssl:ssl-get-error ssl ret))
+          ((:want-read :want-write) …)                ; wait for the fd, retry
+          (t (cl-stack-ssl:signal-ssl-io-error ssl ret :operation "SSL_write")))))))
 ```
 
 | Function | OpenSSL |
 |--|--|
 | `ssl-stream-handle` / `(setf ssl-stream-handle)` | the SSL* of a cl+ssl stream; set it to NIL to take the object over (then `ssl-free` is yours) |
+| `with-ssl-stream-io` / `call-with-ssl-stream-io` (3.5.9.28) `:blocking` | none: makes raw calls on a cl+ssl stream work on cl+ssl's Lisp BIO (ABCL); `:blocking nil` there makes a read with no input answer `:want-read` |
 | `ssl-read`, `ssl-write` (octet vector, `:start` `:end`) | `SSL_read`, `SSL_write` (error queue cleared first) |
 | `ssl-get-error`, `ssl-error-name` | `SSL_get_error`, code → `:want-read` … |
 | `ssl-pending`, `ssl-set-mode`, `ssl-shutdown`, `ssl-free` | `SSL_pending`, `SSL_set_mode`, `SSL_shutdown`, `SSL_free` |
