@@ -45,10 +45,10 @@
  (:system "logic-protocol" :version "0.9.0" :index-digest
   "sha256:997da4b356217ac82896f9e5aca53c18339f95183812f23e99141d76a41e6a9a"
   :registry "https://ghcr.io")
- (:system "policy-protocol" :version "0.8.0" :index-digest
-  "sha256:8b00fac5f5b1f5179970f609489ffb33e9a8ce09e703db9a241d6391ee824084"
+ (:system "policy-protocol" :version "0.8.1" :index-digest
+  "sha256:d76d50df8634072f5c18758531f7fe3a4e3dde85a22eb42088e55103319ed6d8"
   :registry "https://ghcr.io" :source-digest
-  "sha256:ff0268a2f8c8be4c43efd26f9530686222e5d1101d7b034d0a5c43f3d73886df")
+  "sha256:3ece77b80c46937f9b9f89ba445091349eb3b5658b59bf82ecfb74535886c5d5")
  (:system "process-protocol" :version "0.14.0" :index-digest
   "sha256:9bb820b4be59f192d88126bab0965979692d8424685aaacf85fd9e114f4fc22d"
   :registry "https://ghcr.io")
@@ -82,4 +82,4 @@
 ;;; the project files this lock was resolved from
 (:inputs
  (("cl-stack-ssl.asd"
-   "sha256:eb4633a2adca39b5dfeed5c417626df2218dabd31532ccbc93f642d64144281a")))
+   "sha256:1c5e51eb48f5f4da6d29b2163ccf47134981e30c95124c1b6861ae0c111a3f9e")))
