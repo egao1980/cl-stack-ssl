@@ -2,7 +2,9 @@
 
 ;;; #81: pinned verdicts of the macOS trust-settings rules. Every row was
 ;;; taken from the hand-written rules before the move to the logic family;
-;;; the rows do not change, whatever computes the verdicts.
+;;; the rows do not change, whatever computes the verdicts. "The shipped
+;;; rules" are the code generated from the policies (src/trust-rules.lisp);
+;;; "the policy" is EVALUATE-POLICY on the same policies.
 
 (deftest-parametrize trust-settings-verdict-table
     ((entries verdict)
@@ -192,8 +194,38 @@ into the bundle, by KEEP-P and VERDICT (the shipped rules by default)."
   (let ((decision (policy-protocol:evaluate-policy
                    cl-stack-ssl/rules:*trust-settings-domain-policy*
                    (list :action "tls"
-                         :context (cl-stack-ssl/rules:domain-facts '(:deny nil :trust) t)))))
+                         :context (cl-stack-ssl::%trust-domain-facts '(:deny nil :trust) t)))))
     (ok (eq :forbid (policy-protocol:decision-effect decision)))
     (ok (equal "user-deny"
                (policy-protocol:policy-rule-id (policy-protocol:decision-rule decision))))
-    (ok (search "user-deny" (policy-protocol:policy-explain decision)))))
+    (ok (search "user-deny" (policy-protocol:policy-explain decision))))
+  (ok (equal '(:forbid "user-deny")
+             (multiple-value-list
+              (cl-stack-ssl::%trust-domain-decision
+               (cl-stack-ssl::%trust-domain-facts '(:deny nil :trust) t))))
+      "the generated rules name the same rule"))
+
+(defun %read-forms (pathname)
+  (with-open-file (in pathname :external-format :utf-8)
+    (with-standard-io-syntax
+        (let ((*package* (find-package '#:cl-stack-ssl))
+              (*read-eval* nil))
+          (loop with eof = (gensym)
+                for form = (read in nil eof)
+                until (eq form eof)
+                collect form)))))
+
+(deftest trust-rules-match-the-policies
+  "src/trust-rules.lisp is what WRITE-TRUST-RULES makes from the policies now:
+regenerate it after changing rules/trust-settings.lisp."
+  (ok (equal (cl-stack-ssl/rules:trust-rules-forms)
+             (%read-forms (cl-stack-ssl/rules:trust-rules-pathname)))
+      "run (cl-stack-ssl/rules:write-trust-rules) and commit src/trust-rules.lisp")
+  (let ((copy (merge-pathnames (format nil "trust-rules-~36R.lisp" (random (expt 36 8)))
+                               (uiop:temporary-directory))))
+    (unwind-protect
+         (progn (cl-stack-ssl/rules:write-trust-rules copy)
+           (ok (equal (%read-forms copy)
+                      (%read-forms (cl-stack-ssl/rules:trust-rules-pathname)))
+               "the written file reads back as the committed one"))
+      (when (probe-file copy) (delete-file copy)))))

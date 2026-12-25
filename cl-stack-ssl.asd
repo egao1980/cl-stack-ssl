@@ -9,6 +9,7 @@
   :pathname "src"
   :components ((:file "package")
                (:file "internals")
+               (:file "trust-rules")
                (:file "system-certs")
                (:file "image")
                (:file "ssl-io")
@@ -50,8 +51,8 @@
   :components ((:file "paths")))
 
 (defsystem "cl-stack-ssl/rules"
-  :description "The macOS trust-settings rules as policies (#81); tests only, cl-stack-ssl does not load it"
-  :depends-on ((:version "policy-protocol" "0.6.1"))
+  :description "The macOS trust-settings rules as policies (#81) and the generator of src/trust-rules.lisp; tests only, cl-stack-ssl does not load it"
+  :depends-on ("cl-stack-ssl" (:version "policy-protocol" "0.7.1"))
   :pathname "rules"
   :components ((:file "trust-settings")))
 

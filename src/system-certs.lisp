@@ -237,35 +237,50 @@ place, so a reader never sees a partial bundle."
 ;;; other certificate is left out. Go's crypto/x509 (root_darwin) reads the
 ;;; settings the same way.
 
-(defun %trust-settings-verdict (entries)
+(defun %trust-entry-facts (entry)
+  "Context facts of ENTRY, a plist as %TRUST-SETTINGS-ENTRY makes, for the
+entry rules (rules/trust-settings.lisp)."
+  (append (if (getf entry :result)
+              (list (list :result (getf entry :result)))
+              (list (list :no-result)))
+          (when (eq (getf entry :policy) :other) (list (list :policy :other)))
+          (when (getf entry :restricted) (list (list :restricted)))))
+
+(defun %trust-domain-facts (verdicts anchorp)
+  "Context facts of VERDICTS (user, admin, system) and ANCHORP for the domain
+rules (rules/trust-settings.lisp)."
+  (append (when anchorp (list (list :anchor)))
+          (loop for domain in '(:user :admin :system)
+                for verdict in verdicts
+                when verdict collect (list domain verdict))))
+
+(defun %trust-settings-verdict (entries &optional (decide #'%trust-entry-decision))
   "What one trust-settings domain says about a certificate for TLS. ENTRIES is
 that domain's trust-settings array as a list of plists, or :NONE when the
 domain has no settings for the certificate. An entry has :RESULT (the
 kSecTrustSettingsResult number, NIL when absent: TrustRoot), :POLICY (:SSL,
 :OTHER, or NIL for every policy) and :RESTRICTED (true when it names an
 application or a host / e-mail policy string). An empty array means \"always
-trust as root\". The first entry that applies to TLS decides.
+trust as root\". The first entry with a decision decides; DECIDE maps an
+entry's facts to :PERMIT, :FORBID, :ASK or :NO-DECISION (default: the
+generated entry rules, src/trust-rules.lisp).
 → :TRUST (TrustRoot, TrustAsRoot), :DENY, :UNSPECIFIED, or NIL."
   (cond ((eq entries :none) nil)
         ((null entries) :trust)
         (t (dolist (entry entries nil)
-             (unless (or (eq (getf entry :policy) :other)
-                         (getf entry :restricted))
-               (case (or (getf entry :result) 1)
-                 ((1 2) (return :trust))
-                 (3 (return :deny))
-                 (4 (return :unspecified))))))))
+             (case (funcall decide (%trust-entry-facts entry))
+               (:permit (return :trust))
+               (:forbid (return :deny))
+               (:ask (return :unspecified)))))))
 
-(defun %keychain-anchor-p (verdicts anchorp)
+(defun %keychain-anchor-p (verdicts anchorp &optional (decide #'%trust-domain-decision))
   "True when a certificate goes into the trust bundle. VERDICTS: the
 %TRUST-SETTINGS-VERDICT of the user, admin and system domains, in that order;
 the first that is not NIL decides, and only :TRUST keeps it (a Deny or an
 Unspecified override drops even a system anchor). No decision: keep it only
-when ANCHORP, a system anchor."
-  (let ((verdict (find-if-not #'null verdicts)))
-    (if verdict
-        (eq verdict :trust)
-        (and anchorp t))))
+when ANCHORP, a system anchor. DECIDE maps the facts to :PERMIT (keep) or
+another effect (default: the generated domain rules, src/trust-rules.lisp)."
+  (eq :permit (funcall decide (%trust-domain-facts verdicts anchorp))))
 
 ;;; --- macOS Keychain ------------------------------------------------------------
 
