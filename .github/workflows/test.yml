@@ -10,73 +10,14 @@ concurrency:
   group: cl-stack-ssl-test-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  SBCL_VERSION: 2.6.7
-  ROSWELL_VERSION: "26.02.116"
-  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
 jobs:
-  # macOS: self-hosted first, hosted when the Mac is away or for a fork's pull
-  # request (cl-repository#253, #255). Rules: cl-repository
-  # .github/actions/macos-runner.
-  route:
-    runs-on: ubuntu-latest
-    outputs:
-      map: ${{ steps.mac.outputs.map }}
-    steps:
-      - id: mac
-        uses: egao1980/cl-repository/.github/actions/macos-runner@main
-        with:
-          mode: ${{ vars.SELF_HOSTED_MACOS }}
-
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    needs: route
-    runs-on: ${{ fromJSON(needs.route.outputs.map)[matrix.os] || matrix.os }}
+    uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
     permissions:
       contents: read
       packages: read
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Install OpenSSL (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
-
-      - name: Install OpenSSL (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          # The runner image ships OpenSSL 3 in Program Files; choco is the
-          # fallback (its package download returned 404 on 2026-12-02).
-          dirs=("/c/Program Files/OpenSSL/bin" "/c/Program Files/OpenSSL-Win64/bin")
-          have() { for d in "${dirs[@]}"; do [ -f "$d/libssl-3-x64.dll" ] && return 0; done; return 1; }
-          have || choco install openssl --no-progress -y
-          for d in "${dirs[@]}"; do
-            if [ -f "$d/libssl-3-x64.dll" ]; then
-              echo "OpenSSL: $d"
-              cygpath -w "$d" >> "$GITHUB_PATH"
-              exit 0
-            fi
-          done
-          echo "no OpenSSL 3 DLLs found" >&2
-          exit 1
-
-      - uses: egao1980/cl-repository/.github/actions/setup-lisp@main
-        with:
-          sbcl-version: ${{ env.SBCL_VERSION }}
-          roswell-version: ${{ env.ROSWELL_VERSION }}
-
-      - uses: egao1980/cl-repository/.github/actions/ci@main
-        with:
-          phase: install
-          system: cl-stack-ssl
-
-      - uses: egao1980/cl-repository/.github/actions/ci@main
-        with:
-          phase: test
-          system: cl-stack-ssl
+    with:
+      system: cl-stack-ssl
+      # Linux on the VM: the OpenSSL in the ci-base image has no
+      # SSL_get0_group_name (OpenSSL 3.2).
+      ci-image: ""

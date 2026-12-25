@@ -1,0 +1,3 @@
+# LF everywhere, also in Windows checkouts: FORMAT tilde-newline breaks on CRLF (#90).
+* text=auto eol=lf
+*.der binary
