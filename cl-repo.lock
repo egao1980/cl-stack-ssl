@@ -82,4 +82,4 @@
 ;;; the project files this lock was resolved from
 (:inputs
  (("cl-stack-ssl.asd"
-   "sha256:41181e854214036da65593329bf5c7eace45af8a2ae24cc7e2ec3e5094eeac79")))
+   "sha256:1e3ef7ec5e762022b97be03f7b1a10af3a9564e74bdd62d2887801ef8d932e8a")))
