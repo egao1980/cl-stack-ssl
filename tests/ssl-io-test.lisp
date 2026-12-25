@@ -196,6 +196,27 @@ new variable."
   (ok (null (ssl-error-name :want-read)) "not a code")
   (ok (null (cl-stack-ssl::ssl-error-code-of :no-such-error))))
 
+;;; #78: one copy path between octet vectors and foreign memory.
+(deftest-parametrize foreign-octets-round-trip
+    ((size)
+     (0)
+     (1)
+     (4096))
+  (let ((octets (make-array size :element-type '(unsigned-byte 8))))
+    (dotimes (i size) (setf (aref octets i) (mod (* 7 i) 256)))
+    (let ((back (cl-stack-ssl::%with-octets-pointer (p n) octets
+                  (cl-stack-ssl::%foreign-octets p n))))
+      (ok (typep back '(simple-array (unsigned-byte 8) (*))) "a simple octet vector")
+      (ok (equalp octets back) (format nil "~a octets survive the trip" size)))))
+
+(deftest foreign-octets-from-a-displaced-vector
+  (let* ((base (coerce '(9 8 7 6 5 4) '(vector (unsigned-byte 8))))
+         (window (make-array 3 :element-type '(unsigned-byte 8)
+                               :displaced-to base :displaced-index-offset 2))
+         (back (cl-stack-ssl::%with-octets-pointer (p n) window
+                 (cl-stack-ssl::%foreign-octets p n))))
+    (ok (equalp #(7 6 5) back) (format nil "the displaced window: ~s" back))))
+
 (deftest ssl-io-error-reports
   (let ((c (make-condition 'ssl-io-error :operation "SSL_read" :ret -1
                                          :code +ssl-error-ssl+

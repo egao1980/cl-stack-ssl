@@ -135,6 +135,33 @@ OPERATION, the C name, with the drained queue (#79). → the value."
                 `(%openssl-call-failed ,operation ,ret)))
          ,ret))))
 
+;;; Octets between Lisp and foreign memory (#78): one copy path.
+
+(defun %foreign-octets (pointer count)
+  "COUNT octets at the foreign POINTER as a fresh (simple-array (unsigned-byte
+8) (*))."
+  (let ((out (make-array count :element-type '(unsigned-byte 8))))
+    (dotimes (i count out)
+      (setf (aref out i) (cffi:mem-aref pointer :uint8 i)))))
+
+(defun %simple-octets (octets)
+  "OCTETS, a vector of octets, as a (simple-array (unsigned-byte 8) (*)): itself
+when it is one, else a copy."
+  (if (typep octets '(simple-array (unsigned-byte 8) (*)))
+      octets
+      (coerce octets '(simple-array (unsigned-byte 8) (*)))))
+
+(defmacro %with-octets-pointer ((pointer size) octets &body body)
+  "Run BODY with POINTER at the data of OCTETS (a non-simple or non-octet
+vector is copied into a simple octet vector first) and SIZE its length.
+Writes through POINTER land in that vector."
+  (let ((v (gensym "OCTETS")))
+    `(let* ((,v (%simple-octets ,octets))
+            (,size (length ,v)))
+       (declare (ignorable ,size))
+       (cffi:with-pointer-to-vector-data (,pointer ,v)
+         ,@body))))
+
 (defcfun-overlay :crypto ("ERR_clear_error" %err-clear-error) :void)
 
 #+abcl

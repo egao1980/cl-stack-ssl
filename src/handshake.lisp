@@ -92,25 +92,22 @@ thread's error queue is cleared first, as SSL_get_error needs."
   t)
 
 (defun %alpn-wire (protocols)
-  "PROTOCOLS in ALPN wire format: each name's length octet, then its octets."
-  (let ((wire (make-array 0 :element-type '(unsigned-byte 8)
-                            :adjustable t :fill-pointer 0)))
-    (dolist (p protocols wire)
-      (check-type p string)
-      (unless (and (<= 1 (length p) 255) (every (lambda (c) (< 0 (char-code c) 128)) p))
-        (error "ALPN protocol name ~s: 1 to 255 ASCII characters" p))
-      (vector-push-extend (length p) wire)
-      (loop for c across p do (vector-push-extend (char-code c) wire)))))
+  "PROTOCOLS in ALPN wire format, a simple octet vector: each name's length
+octet, then its octets."
+  (%simple-octets
+   (loop for p in protocols
+         do (check-type p string)
+            (unless (and (<= 1 (length p) 255) (every (lambda (c) (< 0 (char-code c) 128)) p))
+              (error "ALPN protocol name ~s: 1 to 255 ASCII characters" p))
+         collect (length p)
+         append (map 'list #'char-code p))))
 
 (defun ssl-set-alpn-protocols (ssl protocols)
   "Offer PROTOCOLS, a list of strings such as (\"h2\" \"http/1.1\"), most
 wanted first, by ALPN (RFC 7301) in SSL's ClientHello. NIL offers none. → T."
-  (let* ((wire (%alpn-wire protocols))
-         (n (length wire)))
-    (when (plusp n)
-      (cffi:with-foreign-object (buf :unsigned-char n)
-        (dotimes (i n)
-          (setf (cffi:mem-aref buf :unsigned-char i) (aref wire i)))
+  (let ((wire (%alpn-wire protocols)))
+    (when (plusp (length wire))
+      (%with-octets-pointer (buf n) wire
         ;; 0 is success here, unlike most of libssl
         (with-openssl-call ("SSL_set_alpn_protos" :ok :zero)
           (%ssl-set-alpn-protos ssl buf n)))))
@@ -124,9 +121,7 @@ selected none. Call it after the handshake."
     (let ((n (cffi:mem-ref len :unsigned-int))
           (p (cffi:mem-ref data :pointer)))
       (unless (or (zerop n) (cffi:null-pointer-p p))
-        (let ((name (make-string n)))
-          (dotimes (i n name)
-            (setf (char name i) (code-char (cffi:mem-aref p :unsigned-char i)))))))))
+        (map 'string #'code-char (%foreign-octets p n))))))
 
 ;;; Memory BIOs
 
@@ -227,22 +222,19 @@ For a caller that holds the peer's DER octets and no SSL*, such as a
 DER as one certificate."
   (check-type der vector)
   (check-type host string)
-  (let* ((size (length der))
-         (x509 (cffi:with-foreign-object (buffer :unsigned-char (max size 1))
-                 (dotimes (i size)
-                   (setf (cffi:mem-aref buffer :unsigned-char i) (aref der i)))
-                 (cffi:with-foreign-object (cursor :pointer)
-                   (setf (cffi:mem-ref cursor :pointer) buffer)
-                   (%err-clear-error)
-                   (let ((x509 (%d2i-x509 (cffi:null-pointer) cursor size)))
-                     (%err-clear-error)
-                     (cond ((cffi:null-pointer-p x509) nil)
-                           ((/= size (- (cffi:pointer-address (cffi:mem-ref cursor :pointer))
-                                        (cffi:pointer-address buffer)))
-                            ;; octets left over after the certificate
-                            (%x509-free x509)
-                            nil)
-                           (t x509)))))))
+  (let ((x509 (%with-octets-pointer (buffer size) der
+                (cffi:with-foreign-object (cursor :pointer)
+                  (setf (cffi:mem-ref cursor :pointer) buffer)
+                  (%err-clear-error)
+                  (let ((x509 (%d2i-x509 (cffi:null-pointer) cursor size)))
+                    (%err-clear-error)
+                    (cond ((cffi:null-pointer-p x509) nil)
+                          ((/= size (- (cffi:pointer-address (cffi:mem-ref cursor :pointer))
+                                       (cffi:pointer-address buffer)))
+                           ;; octets left over after the certificate
+                           (%x509-free x509)
+                           nil)
+                          (t x509)))))))
     (unless x509
       (error 'ssl-verify-error
              :hostname host

@@ -230,11 +230,10 @@ handshake."
                  (signal-ssl-io-error ssl size :operation "i2d_X509"
                                                :code +ssl-error-ssl+))
                (let ((der (make-array size :element-type '(unsigned-byte 8))))
-                 (cffi:with-foreign-object (buffer :unsigned-char size)
+                 ;; i2d_X509 writes DER straight into the result vector
+                 (%with-octets-pointer (buffer n) der
                    (cffi:with-foreign-object (cursor :pointer)
                      (setf (cffi:mem-ref cursor :pointer) buffer)
-                     (%i2d-x509 x509 cursor))
-                   (dotimes (i size)
-                     (setf (aref der i) (cffi:mem-aref buffer :unsigned-char i))))
+                     (%i2d-x509 x509 cursor)))
                  (values der (= +x509-v-ok+ (%ssl-get-verify-result ssl)))))
           (%x509-free x509)))))
