@@ -150,6 +150,28 @@ new variable."
       (ok detached "setf ssl-stream-handle detaches the SSL object")
       (ok (integerp shutdown) "ssl-shutdown answers"))))
 
+;;; #82: one table for the SSL_ERROR_* codes, both ways.
+(deftest-parametrize ssl-error-codes-map-both-ways
+    ((name code constant)
+     (:none 0 +ssl-error-none+)
+     (:ssl 1 +ssl-error-ssl+)
+     (:want-read 2 +ssl-error-want-read+)
+     (:want-write 3 +ssl-error-want-write+)
+     (:want-x509-lookup 4 +ssl-error-want-x509-lookup+)
+     (:syscall 5 +ssl-error-syscall+)
+     (:zero-return 6 +ssl-error-zero-return+)
+     (:want-connect 7 +ssl-error-want-connect+)
+     (:want-accept 8 +ssl-error-want-accept+))
+  (ok (eql code constant) (format nil "the constant for ~s is ~a" name code))
+  (ok (eq name (ssl-error-name code)) (format nil "ssl-error-name ~a" code))
+  (ok (eql code (cl-stack-ssl::ssl-error-code-of name)) (format nil "ssl-error-code-of ~s" name)))
+
+(deftest ssl-error-name-of-an-unknown-code
+  (ok (null (ssl-error-name 9)))
+  (ok (null (ssl-error-name -1)))
+  (ok (null (ssl-error-name :want-read)) "not a code")
+  (ok (null (cl-stack-ssl::ssl-error-code-of :no-such-error))))
+
 (deftest ssl-io-error-reports
   (let ((c (make-condition 'ssl-io-error :operation "SSL_read" :ret -1
                                          :code +ssl-error-ssl+

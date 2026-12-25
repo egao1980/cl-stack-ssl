@@ -13,19 +13,28 @@
 ;;; with a clear message if it, another entry of *CL+SSL-INTERNALS* or a
 ;;; foreign function is missing.
 
-;;; SSL-ERROR-NAME reads these with #. inside CASE, so their values must exist
-;;; at compile time. DEFCONSTANT alone does not promise that (CLHS: SBCL
-;;; evaluates the value then, CCL does not; cl-stack-ssl#29).
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  (defconstant +ssl-error-none+ 0)
-  (defconstant +ssl-error-ssl+ 1)
-  (defconstant +ssl-error-want-read+ 2)
-  (defconstant +ssl-error-want-write+ 3)
-  (defconstant +ssl-error-want-x509-lookup+ 4)
-  (defconstant +ssl-error-syscall+ 5)
-  (defconstant +ssl-error-zero-return+ 6)
-  (defconstant +ssl-error-want-connect+ 7)
-  (defconstant +ssl-error-want-accept+ 8))
+(defmacro define-ssl-error-codes (&rest pairs)
+  "Each pair (KEYWORD CODE) is one SSL_ERROR_* code of OpenSSL's ssl.h. Defines
+the constant +SSL-ERROR-<KEYWORD>+, SSL-ERROR-NAME (code → keyword) and
+SSL-ERROR-CODE-OF (keyword → code) from the one table (#82)."
+  (let* ((size (1+ (reduce #'max pairs :key #'second)))
+         (names (make-array size :initial-element nil)))
+    (loop for (key code) in pairs do (setf (svref names code) key))
+    `(progn
+       ,@(loop for (key code) in pairs
+               collect `(defconstant ,(intern (format nil "+SSL-ERROR-~A+" (symbol-name key)))
+                          ,code))
+       (defun ssl-error-name (code)
+         "SSL_get_error's CODE as a keyword such as :WANT-READ, or NIL if unknown."
+         (and (typep code '(integer 0 (,size))) (svref ,names code)))
+       (defun ssl-error-code-of (name)
+         "The SSL_ERROR_* code of NAME, a keyword of SSL-ERROR-NAME, or NIL."
+         (case name
+           ,@(loop for (key code) in pairs collect `(,key ,code)))))))
+
+(define-ssl-error-codes
+    (:none 0) (:ssl 1) (:want-read 2) (:want-write 3) (:want-x509-lookup 4)
+  (:syscall 5) (:zero-return 6) (:want-connect 7) (:want-accept 8))
 
 (defconstant +ssl-mode-enable-partial-write+ 1
   "SSL_MODE_ENABLE_PARTIAL_WRITE: SSL_write may return after part of the buffer.")
@@ -131,19 +140,6 @@ SSL-IO-ERROR. Holds no key material."))
                      (ssl-io-error-queue c))))
   (:documentation "An SSL call made through this surface failed. The error
 queue was drained into QUEUE. A TLS-ERROR since 3.5.9.19."))
-
-(defun ssl-error-name (code)
-  "SSL_get_error's CODE as a keyword such as :WANT-READ, or NIL if unknown."
-  (case code
-    (#.+ssl-error-none+ :none)
-    (#.+ssl-error-ssl+ :ssl)
-    (#.+ssl-error-want-read+ :want-read)
-    (#.+ssl-error-want-write+ :want-write)
-    (#.+ssl-error-want-x509-lookup+ :want-x509-lookup)
-    (#.+ssl-error-syscall+ :syscall)
-    (#.+ssl-error-zero-return+ :zero-return)
-    (#.+ssl-error-want-connect+ :want-connect)
-    (#.+ssl-error-want-accept+ :want-accept)))
 
 (defun ssl-error-queue ()
   "Drain this thread's OpenSSL error queue. → its entries as strings, oldest first."
