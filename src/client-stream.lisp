@@ -98,7 +98,7 @@ cannot be loaded; all are TLS-ERRORs. The socket's own conditions (a timeout,
 a reset) pass through."
   (check-type verify (member nil :optional :required :chain))
   (check-type hostname (or null string))
-  (when (and (member verify '(:required :optional))
+  (when (and (%verify-check-p :hostname verify)
              (or (null hostname) (zerop (length hostname))))
     (error "MAKE-TLS-CLIENT-STREAM: VERIFY ~s needs the server's HOSTNAME; pass :VERIFY :CHAIN to check the chain only, or :VERIFY NIL to connect without checking the server"
            verify))

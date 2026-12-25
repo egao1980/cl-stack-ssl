@@ -63,6 +63,7 @@
   :components ((:file "package")
                (:file "system-certs-test")
                (:file "trust-settings-test")
+               (:file "verify-mode-test")
                (:file "image-test")
                (:file "ssl-io-test")
                (:file "handshake-test")
