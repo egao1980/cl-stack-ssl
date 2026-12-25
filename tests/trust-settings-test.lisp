@@ -28,7 +28,8 @@
      ('((:result 1) (:result 3)) :trust)
      ('((:result 3) (:result 1)) :deny)
      ('((:result 1 :policy :other) (:result 3 :policy :other)) nil))
-  (ok (eq verdict (cl-stack-ssl::%trust-settings-verdict entries))))
+  (ok (eq verdict (cl-stack-ssl::%trust-settings-verdict entries)) "the shipped rules")
+  (ok (eq verdict (cl-stack-ssl/rules:policy-verdict entries)) "the policy"))
 
 (defparameter *domain-settings*
   '((:none . :none)
@@ -39,15 +40,20 @@
   "One domain's settings by kind: none at all, always trust, Never Trust,
 Unspecified, and settings that say nothing for TLS.")
 
-(defun %kept-p (user admin system anchorp)
+(defun %kept-p (user admin system anchorp &key (keep-p #'cl-stack-ssl::%keychain-anchor-p)
+                                            (verdict #'cl-stack-ssl::%trust-settings-verdict))
   "Whether a certificate with these user / admin / system settings kinds goes
-into the bundle."
+into the bundle, by KEEP-P and VERDICT (the shipped rules by default)."
   (flet ((entries (kind) (cdr (assoc kind *domain-settings*))))
-    (and (cl-stack-ssl::%keychain-anchor-p
-          (mapcar (lambda (kind) (cl-stack-ssl::%trust-settings-verdict (entries kind)))
-                  (list user admin system))
-          anchorp)
+    (and (funcall keep-p
+                  (mapcar (lambda (kind) (funcall verdict (entries kind)))
+                          (list user admin system))
+                  anchorp)
          t)))
+
+(defun %policy-kept-p (user admin system anchorp)
+  (%kept-p user admin system anchorp :keep-p #'cl-stack-ssl/rules:policy-keep-p
+                                     :verdict #'cl-stack-ssl/rules:policy-verdict))
 
 (deftest-parametrize trust-settings-layering-table
     ((user admin system anchor-kept other-kept)
@@ -176,5 +182,18 @@ into the bundle."
      (:silent :silent :deny nil nil)
      (:silent :silent :unspecified nil nil)
      (:silent :silent :silent t nil))
-  (ok (eq anchor-kept (%kept-p user admin system t)) "a system anchor")
-  (ok (eq other-kept (%kept-p user admin system nil)) "not a system anchor"))
+  (ok (eq anchor-kept (%kept-p user admin system t)) "a system anchor, the shipped rules")
+  (ok (eq other-kept (%kept-p user admin system nil)) "not a system anchor, the shipped rules")
+  (ok (eq anchor-kept (%policy-kept-p user admin system t)) "a system anchor, the policy")
+  (ok (eq other-kept (%policy-kept-p user admin system nil)) "not a system anchor, the policy"))
+
+(deftest trust-settings-decision-names-the-user-layer
+  "A user-domain Deny on a system anchor: the decision names the user rule."
+  (let ((decision (policy-protocol:evaluate-policy
+                   cl-stack-ssl/rules:*trust-settings-domain-policy*
+                   (list :action "tls"
+                         :context (cl-stack-ssl/rules:domain-facts '(:deny nil :trust) t)))))
+    (ok (eq :forbid (policy-protocol:decision-effect decision)))
+    (ok (equal "user-deny"
+               (policy-protocol:policy-rule-id (policy-protocol:decision-rule decision))))
+    (ok (search "user-deny" (policy-protocol:policy-explain decision)))))

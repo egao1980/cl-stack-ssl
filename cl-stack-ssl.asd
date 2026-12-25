@@ -49,8 +49,14 @@
   :pathname "src"
   :components ((:file "paths")))
 
+(defsystem "cl-stack-ssl/rules"
+  :description "The macOS trust-settings rules as policies (#81); tests only, cl-stack-ssl does not load it"
+  :depends-on ((:version "policy-protocol" "0.6.1"))
+  :pathname "rules"
+  :components ((:file "trust-settings")))
+
 (defsystem "cl-stack-ssl/tests"
-  :depends-on ("cl-stack-ssl" (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2") "usocket" "bordeaux-threads" "trivial-gray-streams")
+  :depends-on ("cl-stack-ssl" "cl-stack-ssl/rules" (:version "logic-backend-datalog" "0.8.1") (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2") "usocket" "bordeaux-threads" "trivial-gray-streams")
   :pathname "tests"
   :serial t
   :components ((:file "package")
