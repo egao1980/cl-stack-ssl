@@ -43,6 +43,10 @@ SSL-ERROR-CODE-OF (keyword → code) from the one table (#82)."
 
 (defconstant +ssl-ctrl-mode+ 33)
 
+(defcfun-overlay :ssl ("SSL_get_rbio" %ssl-get-rbio) :pointer (ssl :pointer))
+
+(defcfun-overlay :crypto ("BIO_method_type" %bio-method-type) :int (bio :pointer))
+
 (defcfun-overlay :ssl ("SSL_read" %ssl-read) :int (ssl :pointer) (buf :pointer) (num :int))
 (defcfun-overlay :ssl ("SSL_write" %ssl-write) :int (ssl :pointer) (buf :pointer) (num :int))
 (defcfun-overlay :ssl ("SSL_get_error" %ssl-get-error) :int (ssl :pointer) (ret :int))
@@ -211,6 +215,40 @@ returns without touching the descriptor."
 to NIL first), and only once."
   (%ssl-free ssl)
   nil)
+
+(defconstant +bio-type-descriptor+ #x0100
+  "BIO_TYPE_DESCRIPTOR: the flag of a BIO type over an OS descriptor.")
+
+(defun %lisp-bio-p (ssl)
+  "True when SSL reads through a BIO that is not over an OS descriptor:
+cl+ssl's Lisp BIO."
+  (let ((rbio (%ssl-get-rbio ssl)))
+    (and (not (cffi:null-pointer-p rbio))
+         (not (logtest +bio-type-descriptor+ (%bio-method-type rbio))))))
+
+(defun call-with-ssl-stream-io (stream function &key (blocking t))
+  "Call FUNCTION with the SSL* of STREAM, a stream made by
+CL+SSL:MAKE-SSL-CLIENT-STREAM or MAKE-SSL-SERVER-STREAM, so that SSL-READ,
+SSL-WRITE, SSL-SHUTDOWN and the other SSL calls on it work for the dynamic
+extent of FUNCTION on every Lisp. On cl+ssl's Lisp BIO (ABCL) the socket
+stream is bound for the BIO callbacks, and BLOCKING NIL makes a read with no
+input return at once (SSL-GET-ERROR :WANT-READ). A descriptor BIO keeps its
+descriptor's mode and needs no binding. STREAM of another kind: TYPE-ERROR.
+→ the values of FUNCTION."
+  (let ((class (%cl+ssl-symbol "SSL-STREAM")))
+    (unless (typep stream class)
+      (error 'type-error :datum stream :expected-type class)))
+  (let ((ssl (ssl-stream-handle stream)))
+    (if (and ssl (%lisp-bio-p ssl))
+        (progv (list (%cl+ssl-symbol "*BIO-SOCKET*") (%cl+ssl-symbol "*BIO-BLOCKP*"))
+            (list (funcall (%cl+ssl-symbol "SSL-STREAM-SOCKET") stream) blocking)
+          (funcall function ssl))
+        (funcall function ssl))))
+
+(defmacro with-ssl-stream-io ((ssl stream &key (blocking t)) &body body)
+  "Run BODY with SSL bound to the SSL* of STREAM, as CALL-WITH-SSL-STREAM-IO.
+→ the values of BODY."
+  `(call-with-ssl-stream-io ,stream (lambda (,ssl) ,@body) :blocking ,blocking))
 
 ;;; Peer certificate: what a server needs to know who connected (mutual TLS).
 

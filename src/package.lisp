@@ -86,4 +86,6 @@
            #:tls-error-reason
            #:tls-error-cause
            #:tls-handshake-error
-           #:certificate-names-host-p))
+           #:certificate-names-host-p
+           #:call-with-ssl-stream-io
+           #:with-ssl-stream-io))
