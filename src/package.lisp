@@ -85,4 +85,5 @@
            #:tls-error-hostname
            #:tls-error-reason
            #:tls-error-cause
-           #:tls-handshake-error))
+           #:tls-handshake-error
+           #:certificate-names-host-p))

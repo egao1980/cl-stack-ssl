@@ -192,6 +192,7 @@ itself (TLS inside an https proxy tunnel). Read and write with `ssl-read` /
 | `ssl-set-hostname`, `ssl-set-alpn-protocols`, `ssl-selected-alpn-protocol` | SNI, `SSL_set_alpn_protos`, `SSL_get0_alpn_selected` |
 | `ssl-verify-result`, `verify-error-string` | `SSL_get_verify_result`, `X509_verify_cert_error_string` |
 | `ssl-verify-peer` (ssl hostname `:mode`) → T or `ssl-verify-error` (`-hostname`, `-code`, `-reason`) | cl+ssl's client check: certificate present (`:required`, `:chain`), host name skipped under `:chain` (3.5.9.20), verify result, host name by OpenSSL's `X509_check_host` (RFC 6125) or, for an IP address, `X509_check_ip_asc` (3.5.9.19; before: `cl+ssl:verify-hostname`) |
+| `certificate-names-host-p` (der host) → true or NIL; `ssl-verify-error` when DER is not one certificate | the same host name / IP check on DER octets, for a caller with no SSL* (a `:tls-peer-check`): `d2i_X509`, `X509_check_host` or `X509_check_ip_asc`, `X509_free`. Names only, no chain or dates (3.5.9.23) |
 
 On memory BIOs, flush the write BIO after each `ssl-connect` (a failed
 handshake leaves an alert there), then ask `ssl-get-error`: `bio-read` and
