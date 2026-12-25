@@ -18,13 +18,22 @@
        (not (and (eql 0 (search "ECDHE-" name))
                  (or (search "GCM" name) (search "CHACHA20" name))))))
 
-(defmacro with-client-context ((&rest make-context-args) &body body)
-  "BODY with a fresh global SSL_CTX from cl+ssl:make-context (no verify), then
-MAKE-CONTEXT-ARGS applied; the server thread keeps the process default."
-  `(let ((ctx (cl+ssl:make-context :verify-mode cl+ssl:+ssl-verify-none+
-                                   :verify-location nil ,@make-context-args)))
-     (unwind-protect (cl+ssl:with-global-context (ctx) ,@body)
-       (cl+ssl:ssl-ctx-free ctx))))
+(deffixture client-context ()
+  "A fresh SSL_CTX from cl+ssl:make-context (no verify), freed afterwards. The
+test binds it with cl+ssl:with-global-context; the server thread keeps the
+process default."
+  (let ((ctx (cl+ssl:make-context :verify-mode cl+ssl:+ssl-verify-none+
+                                  :verify-location nil)))
+    (yield ctx)
+    (cl+ssl:ssl-ctx-free ctx)))
+
+(deffixture rsa-cbc-client-context ()
+  "Like CLIENT-CONTEXT, offering only the static-RSA CBC suite AES256-SHA."
+  (let ((ctx (cl+ssl:make-context :verify-mode cl+ssl:+ssl-verify-none+
+                                  :verify-location nil
+                                  :cipher-list "AES256-SHA")))
+    (yield ctx)
+    (cl+ssl:ssl-ctx-free ctx)))
 
 (deftest global-context-defaults
   (ok (eq t *tls-defaults*))
@@ -43,23 +52,25 @@ MAKE-CONTEXT-ARGS applied; the server thread keeps the process default."
 
 (deftest loopback-tls-1.2-is-ecdhe-aead
   ;; A TLS 1.2-only client: the server picks a forward-secret AEAD suite.
-  (with-client-context ()
-    (ok (= 1 (ssl-ctx-set-max-proto-version (current-global-context) +tls1-2-version+)))
-    (let ((client (%call-with-tls-pair (lambda (tls) (%negotiated tls)) #'%negotiated)))
-      (ok (equal "TLSv1.2" (getf client :version)))
-      (ok (equal "ECDHE-RSA-AES256-GCM-SHA384" (getf client :cipher)))
-      (ok (string-equal "X25519" (getf client :group))))))
+  (with-fixture (ctx client-context)
+    (cl+ssl:with-global-context (ctx)
+      (ok (= 1 (ssl-ctx-set-max-proto-version (current-global-context) +tls1-2-version+)))
+      (let ((client (%call-with-tls-pair (lambda (tls) (%negotiated tls)) #'%negotiated)))
+        (ok (equal "TLSv1.2" (getf client :version)))
+        (ok (equal "ECDHE-RSA-AES256-GCM-SHA384" (getf client :cipher)))
+        (ok (string-equal "X25519" (getf client :group)))))))
 
 (deftest loopback-refuses-legacy-suites
   ;; A client offering only static-RSA CBC: the server has nothing in common.
-  (with-client-context (:cipher-list "AES256-SHA")
-    (ssl-ctx-set-max-proto-version (current-global-context) +tls1-2-version+)
-    (ok (signals (%call-with-tls-pair (lambda (tls) (%negotiated tls)) #'%negotiated)
-                 'error))))
+  (with-fixture (ctx rsa-cbc-client-context)
+    (cl+ssl:with-global-context (ctx)
+      (ssl-ctx-set-max-proto-version (current-global-context) +tls1-2-version+)
+      (ok (signals (%call-with-tls-pair (lambda (tls) (%negotiated tls)) #'%negotiated)
+                   'error)))))
 
 (deftest apply-tls-defaults-on-a-context
-  (with-client-context ()
-    (let ((ctx (current-global-context)))
+  (with-fixture (ctx client-context)
+    (cl+ssl:with-global-context (ctx)
       (ok (some #'%legacy-suite-p (ssl-ctx-cipher-names ctx)) "OpenSSL's own list")
       (ok (eq ctx (apply-tls-defaults :context ctx)))
       (ok (notany #'%legacy-suite-p (ssl-ctx-cipher-names ctx)))
@@ -74,9 +85,10 @@ MAKE-CONTEXT-ARGS applied; the server thread keeps the process default."
   (cl+ssl:ensure-initialized)
   (let ((default (current-global-context)))
     (ok (cffi:pointerp default) "the process default once cl+ssl is initialized")
-    (with-client-context ()
-      (let ((ctx (current-global-context)))
-        (ok (and ctx (not (cffi:pointer-eq ctx default))) "WITH-GLOBAL-CONTEXT's context")
+    (with-fixture (ctx client-context)
+      (cl+ssl:with-global-context (ctx)
+        (ok (cffi:pointer-eq ctx (current-global-context)) "WITH-GLOBAL-CONTEXT's context")
+        (ok (not (cffi:pointer-eq ctx default)) "not the process default")
         (testing "another thread sees the default until it binds the context"
           (let ((seen (bt2:join-thread
                        (bt2:make-thread
