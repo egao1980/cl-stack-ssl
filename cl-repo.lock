@@ -15,20 +15,20 @@
   :index-digest
   "sha256:c029df06c1e939686fea9f7b2e143820a335b5e180a7a5af5fe4c7ae7805cd6f"
   :registry "https://ghcr.io")
- (:system "cl-ppcre" :version "2.1.2" :index-digest
-  "sha256:e42e6351e1bae1fd27c83ec90c69d38b89d1b5e8966bbc2926a7930d8ba4d35c"
-  :registry "https://ghcr.io")
- (:system "dissect" :version "1.0.0" :index-digest
-  "sha256:64c43441ed71b129ec7972e9f62279bfdb0c781a1c95441e781be98732ad9c6b"
-  :registry "https://ghcr.io")
  (:system "flexi-streams" :version "1.0.20.1" :index-digest
   "sha256:7380491964b2e12d6be71bb784c837e948665873b923bd7f6a176fb9905d0054"
   :registry "https://ghcr.io")
  (:system "global-vars" :version "1.0.0" :index-digest
   "sha256:2ee2b7ba9d2cc298cb8d4556822c7aded9437e3ce080e1162f9da5c3a5ac0fd7"
   :registry "https://ghcr.io")
- (:system "rove" :version "0.12.1" :index-digest
-  "sha256:f7d536c18f0f80353ab8aa555fd58a2069c8386fc97c3b771ce7b6711a67786b"
+ (:system "process-protocol" :version "0.14.0" :index-digest
+  "sha256:9bb820b4be59f192d88126bab0965979692d8424685aaacf85fd9e114f4fc22d"
+  :registry "https://ghcr.io")
+ (:system "rove" :version "0.15.1" :index-digest
+  "sha256:352f0c047606faff941e6b55372ac032a2ff8d754965e9ffd2b2d4e9f208b3aa"
+  :registry "https://ghcr.io")
+ (:system "rove-fixtures" :version "0.1.2" :index-digest
+  "sha256:a50c5a3b32c6431a11226528183e546b91f487cfe37f362dd0bf4ec8fa2114d4"
   :registry "https://ghcr.io")
  (:system "split-sequence" :version "2.0.1" :index-digest
   "sha256:85f6207830083e9fb77b543d57f74e6babfdcef52fa6544bf7154d652c5c72c4"
@@ -42,10 +42,10 @@
  (:system "trivial-gray-streams" :version "2.1" :index-digest
   "sha256:3e24b9712a66f2325b95c553d2da0e975a3646751bb061076e1b3248e22a3534"
   :registry "https://ghcr.io")
- (:system "usocket" :version "0.9.0.3" :index-digest
-  "sha256:fd8500d752553ddb7d8023e53a9922597a7e8085c6e8e5f2a3684371f470e6a3"
+ (:system "usocket" :version "0.9.0.4" :index-digest
+  "sha256:73c4ba31ce48adcf28554cc5e70371f5291f91c2967f148d5b87e1577e251b48"
   :registry "https://ghcr.io"))
 ;;; the project files this lock was resolved from
 (:inputs
  (("cl-stack-ssl.asd"
-   "sha256:d77b8cdb471228d3963f7c6dae37cdd34f3da33027b46b0422834a4037465bf2")))
+   "sha256:7e17e31bb4dc7f5123b11e104dc9d1482e5790af9626aefa3792d9601d2df418")))

@@ -242,3 +242,33 @@
                       (ok (ssl-io-error-queue e) "the queue reaches the condition"))))
              (ssl-free ssl)))
       (cl+ssl:ssl-ctx-free ctx))))
+
+(defun %read-octets (path)
+  (with-open-file (in path :element-type '(unsigned-byte 8))
+    (let ((octets (make-array (file-length in) :element-type '(unsigned-byte 8))))
+      (read-sequence octets in)
+      octets)))
+
+(deftest certificate-names-host-p-on-der
+  ;; #72: tests/certs/server.der is server.crt as DER (openssl x509 -outform DER):
+  ;; DNS:localhost, IP Address:127.0.0.1.
+  (let ((der (%read-octets (%cert "server.der"))))
+    (ok (certificate-names-host-p der "127.0.0.1") "its IP address")
+    (ok (certificate-names-host-p der "localhost") "its DNS name")
+    (ok (not (certificate-names-host-p der "127.0.0.2")) "another IP address")
+    (ok (not (certificate-names-host-p der "::1")) "an IPv6 address")
+    (ok (not (certificate-names-host-p der "other.test")) "another DNS name")
+    (ok (certificate-names-host-p (coerce der 'simple-vector) "localhost")
+        "any vector of octets")
+    (ok (signals (certificate-names-host-p (%bytes "not a certificate") "localhost")
+                 'ssl-verify-error)
+        "garbage octets")
+    (ok (signals (certificate-names-host-p (subseq der 0 100) "localhost")
+                 'ssl-verify-error)
+        "a truncated certificate")
+    (let ((e (handler-case (certificate-names-host-p (%bytes "junk") "localhost")
+               (ssl-verify-error (e) e))))
+      (ok (and (typep e 'ssl-verify-error)
+               (equal "localhost" (ssl-verify-error-hostname e))
+               (null (ssl-verify-error-code e)))
+          "names the host, no X509 code"))))

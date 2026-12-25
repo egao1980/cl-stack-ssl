@@ -14,7 +14,8 @@
   '("SSL_new" "SSL_set_fd" "SSL_set_bio" "SSL_set_connect_state" "SSL_connect"
     "BIO_new" "BIO_s_mem" "BIO_read" "BIO_write" "BIO_ctrl_pending" "BIO_free"
     "SSL_set_alpn_protos" "SSL_get0_alpn_selected" "X509_verify_cert_error_string"
-    "X509_check_host" "X509_check_ip_asc" "a2i_IPADDRESS" "ASN1_OCTET_STRING_free")
+    "X509_check_host" "X509_check_ip_asc" "a2i_IPADDRESS" "ASN1_OCTET_STRING_free"
+    "d2i_X509")
   "OpenSSL functions the client handshake surface calls.")
 
 (defcfun-overlay :ssl ("SSL_new" %ssl-new) :pointer (ctx :pointer))
@@ -44,6 +45,9 @@
 (defcfun-overlay :crypto ("a2i_IPADDRESS" %a2i-ipaddress) :pointer (text :string))
 
 (defcfun-overlay :crypto ("ASN1_OCTET_STRING_free" %asn1-octet-string-free) :void (octets :pointer))
+
+(defcfun-overlay :crypto ("d2i_X509" %d2i-x509) :pointer
+  (out :pointer) (in :pointer) (len :long))
 
 (let ((missing (remove-if-not (lambda (name) (not (%overlay-foreign-symbol-pointer name)))
                               *handshake-foreign-functions*)))
@@ -240,6 +244,39 @@ wildcard only as a whole leftmost label)."
                                         +x509-check-flag-no-partial-wildcards+
                                         (cffi:null-pointer))))))
     (%err-clear-error)))
+
+(defun certificate-names-host-p (der host)
+  "True when the certificate DER, a vector of octets, names HOST: an IP
+address literal by an IP address entry (X509_check_ip_asc), a DNS name by
+X509_check_host (RFC 6125, no partial wildcards), the check SSL-VERIFY-PEER
+makes. Only the names are checked: not the chain, not the validity dates.
+For a caller that holds the peer's DER octets and no SSL*, such as a
+:TLS-PEER-CHECK. Signals SSL-VERIFY-ERROR when d2i_X509 does not read all of
+DER as one certificate."
+  (check-type der vector)
+  (check-type host string)
+  (let* ((size (length der))
+         (x509 (cffi:with-foreign-object (buffer :unsigned-char (max size 1))
+                 (dotimes (i size)
+                   (setf (cffi:mem-aref buffer :unsigned-char i) (aref der i)))
+                 (cffi:with-foreign-object (cursor :pointer)
+                   (setf (cffi:mem-ref cursor :pointer) buffer)
+                   (%err-clear-error)
+                   (let ((x509 (%d2i-x509 (cffi:null-pointer) cursor size)))
+                     (%err-clear-error)
+                     (cond ((cffi:null-pointer-p x509) nil)
+                           ((/= size (- (cffi:pointer-address (cffi:mem-ref cursor :pointer))
+                                        (cffi:pointer-address buffer)))
+                            ;; octets left over after the certificate
+                            (%x509-free x509)
+                            nil)
+                           (t x509)))))))
+    (unless x509
+      (error 'ssl-verify-error
+             :hostname host
+             :reason "the octets are not one DER certificate (d2i_X509)"))
+    (unwind-protect (%certificate-names-host-p x509 host)
+      (%x509-free x509))))
 
 (defun ssl-verify-peer (ssl hostname &key (mode :required))
   "Check the server of SSL after its handshake. MODE :REQUIRED needs a
