@@ -9,9 +9,9 @@
 ;;; no cl+ssl internal function. One cl+ssl internal is used here: the
 ;;; SSL-STREAM slot accessor that holds the SSL* of a stream made by
 ;;; CL+SSL:MAKE-SSL-CLIENT-STREAM or MAKE-SSL-SERVER-STREAM. cl+ssl exports no
-;;; accessor for it. CHECK-SSL-IO-SURFACE runs when this file loads and fails
-;;; with a clear message if it, another entry of *CL+SSL-INTERNALS* or a
-;;; foreign function is missing.
+;;; accessor for it. CHECK-SSL-IO-SURFACE runs when the system loads
+;;; (setup.lisp) and fails with a clear message if it, another entry of
+;;; *CL+SSL-INTERNALS* or a function of *OVERLAY-FOREIGN-FUNCTIONS* is missing.
 
 (defmacro define-ssl-error-codes (&rest pairs)
   "Each pair (KEYWORD CODE) is one SSL_ERROR_* code of OpenSSL's ssl.h. Defines
@@ -43,12 +43,6 @@ SSL-ERROR-CODE-OF (keyword → code) from the one table (#82)."
 
 (defconstant +ssl-ctrl-mode+ 33)
 
-(defparameter *ssl-io-foreign-functions*
-  '("SSL_read" "SSL_write" "SSL_get_error" "SSL_pending" "SSL_shutdown"
-    "SSL_free" "SSL_ctrl" "ERR_get_error" "ERR_clear_error" "ERR_error_string_n"
-    "SSL_get1_peer_certificate" "SSL_get_verify_result" "i2d_X509" "X509_free")
-  "OpenSSL functions this surface calls.")
-
 (defcfun-overlay :ssl ("SSL_read" %ssl-read) :int (ssl :pointer) (buf :pointer) (num :int))
 (defcfun-overlay :ssl ("SSL_write" %ssl-write) :int (ssl :pointer) (buf :pointer) (num :int))
 (defcfun-overlay :ssl ("SSL_get_error" %ssl-get-error) :int (ssl :pointer) (ret :int))
@@ -73,19 +67,17 @@ SSL-ERROR-CODE-OF (keyword → code) from the one table (#82)."
 (defun check-ssl-io-surface ()
   "Signal an error naming what is missing unless every cl+ssl internal this
 system uses (*CL+SSL-INTERNALS*: the SSL-STREAM-HANDLE accessor, the global
-context variables, the condition types) and every OpenSSL function this
-surface calls are present. Runs when cl-stack-ssl loads. → T."
-  (let ((missing (%missing-cl+ssl-internals)))
-    (dolist (name *ssl-io-foreign-functions*)
-      (unless (%overlay-foreign-symbol-pointer name)
-        (setf missing (append missing (list (format nil "foreign function ~a" name))))))
+context variables, the condition types) and every OpenSSL function it binds
+(*OVERLAY-FOREIGN-FUNCTIONS*) are present. Runs when cl-stack-ssl loads,
+after its last file. → T."
+  (let ((missing (append (%missing-cl+ssl-internals)
+                         (mapcar (lambda (name) (format nil "foreign function ~a" name))
+                                 (%missing-overlay-functions)))))
     (when missing
       (error "cl-stack-ssl: the SSL I/O surface cannot work with this cl+ssl / OpenSSL; missing: ~{~a~^, ~}"
              missing))
     (setf *ssl-stream-handle-symbol* (%cl+ssl-symbol "SSL-STREAM-HANDLE"))
     t))
-
-(check-ssl-io-surface)
 
 (defun ssl-stream-handle (ssl-stream)
   "The SSL* (a foreign pointer) of SSL-STREAM, a stream made by

@@ -50,6 +50,17 @@ cl-stack-ssl uses.")
 ;;; hold the overlay files (paths.lisp), so pass them as :LIBRARY. Elsewhere
 ;;; CFFI's default lookup finds the overlay as before.
 
+(defvar *overlay-foreign-functions* '()
+  "Every OpenSSL function bound with DEFCFUN-OVERLAY, as (C-NAME . WHICH) with
+WHICH :CRYPTO or :SSL, in definition order. CHECK-SSL-IO-SURFACE looks each
+one up when the system loads (#77).")
+
+(defun %register-overlay-function (c-name which)
+  (unless (assoc c-name *overlay-foreign-functions* :test #'string=)
+    (setf *overlay-foreign-functions*
+          (append *overlay-foreign-functions* (list (cons c-name which)))))
+  c-name)
+
 #+abcl
 (defun %overlay-library-symbols ()
   "The CFFI names of cl+ssl/config's libcrypto and libssl records, in load
@@ -61,17 +72,21 @@ order, on ABCL; NIL elsewhere."
 (defmacro defcfun-overlay (which name-and-options return-type &body args)
   "CFFI DEFCFUN of an OpenSSL function of the overlay: WHICH :CRYPTO or :SSL.
 On ABCL pass that library record as :LIBRARY so the call does not resolve to
-the JVM's process-global LibreSSL; elsewhere plain CFFI:DEFCFUN."
+the JVM's process-global LibreSSL; elsewhere plain CFFI:DEFCFUN. The C name is
+recorded in *OVERLAY-FOREIGN-FUNCTIONS*."
   (let ((library (ecase which
                    (:crypto (find-symbol "LIBCRYPTO" "CL+SSL/CONFIG"))
                    (:ssl (find-symbol "LIBSSL" "CL+SSL/CONFIG")))))
-    `(cffi:defcfun ,(append name-and-options (list :library library))
-         ,return-type ,@args)))
+    `(progn
+       (%register-overlay-function ,(first name-and-options) ,which)
+       (cffi:defcfun ,(append name-and-options (list :library library))
+           ,return-type ,@args))))
 
 #-abcl
 (defmacro defcfun-overlay (which name-and-options return-type &body args)
-  (declare (ignore which))
-  `(cffi:defcfun ,name-and-options ,return-type ,@args))
+  `(progn
+     (%register-overlay-function ,(first name-and-options) ,which)
+     (cffi:defcfun ,name-and-options ,return-type ,@args)))
 
 #+abcl
 (defun %overlay-foreign-symbol-pointer (name)
@@ -89,6 +104,11 @@ On ABCL look in each loaded overlay library record; elsewhere CFFI's default."
 #-abcl
 (defun %overlay-foreign-symbol-pointer (name)
   (cffi:foreign-symbol-pointer name))
+
+(defun %missing-overlay-functions ()
+  "C names of *OVERLAY-FOREIGN-FUNCTIONS* the loaded OpenSSL lacks."
+  (remove-if #'%overlay-foreign-symbol-pointer
+             (mapcar #'car *overlay-foreign-functions*)))
 
 (defcfun-overlay :crypto ("ERR_clear_error" %err-clear-error) :void)
 

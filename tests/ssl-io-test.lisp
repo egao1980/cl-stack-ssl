@@ -85,6 +85,30 @@ here. → CLIENT-FN's value and SERVER-FN's (or the condition it signalled)."
     (ok (and e (search "NO-SUCH-INTERNAL" (princ-to-string e))) "and names it"))
   (ok (eq t (check-ssl-io-surface)) "the real list is complete"))
 
+;;; #77: DEFCFUN-OVERLAY records each C name; the load check reads that list.
+(deftest overlay-function-registry
+  (let ((names (mapcar #'car cl-stack-ssl::*overlay-foreign-functions*)))
+    (dolist (name '("SSL_read" "SSL_write" "SSL_get_error" "SSL_pending" "SSL_shutdown"
+                    "SSL_free" "SSL_ctrl" "ERR_get_error" "ERR_clear_error" "ERR_error_string_n"
+                    "SSL_get1_peer_certificate" "SSL_get_verify_result" "i2d_X509" "X509_free"
+                    "SSL_new" "SSL_set_fd" "SSL_set_bio" "SSL_set_connect_state" "SSL_connect"
+                    "BIO_new" "BIO_s_mem" "BIO_read" "BIO_write" "BIO_ctrl_pending" "BIO_free"
+                    "SSL_set_alpn_protos" "SSL_get0_alpn_selected" "X509_verify_cert_error_string"
+                    "X509_check_host" "X509_check_ip_asc" "a2i_IPADDRESS" "ASN1_OCTET_STRING_free"
+                    "d2i_X509" "SHA256" "SSL_CTX_set_cipher_list"))
+      (ok (member name names :test #'string=) name))
+    (ok (= (length names) (length (remove-duplicates names :test #'string=))) "each name once")
+    (ok (null (cl-stack-ssl::%missing-overlay-functions)) "all present in this OpenSSL")))
+
+(deftest surface-check-names-a-missing-foreign-function
+  (let ((e (let ((cl-stack-ssl::*overlay-foreign-functions*
+                   (append cl-stack-ssl::*overlay-foreign-functions*
+                           '(("NO_such_function" . :ssl)))))
+             (handler-case (progn (check-ssl-io-surface) nil)
+               (error (e) e)))))
+    (ok e "the check fails")
+    (ok (and e (search "foreign function NO_such_function" (princ-to-string e))) "and names it")))
+
 (deftest src-names-no-cl+ssl-internal
   "#59: cl+ssl internals are looked up through the checked list, never read as
 cl+ssl::name, so a renamed one cannot fail at read time or, for a SETF, make a

@@ -10,14 +10,6 @@
 ;;; cl+ssl opened, as in ssl-io.lisp. The host name check is OpenSSL's
 ;;; X509_check_host / X509_check_ip_asc (since 3.5.9.19).
 
-(defparameter *handshake-foreign-functions*
-  '("SSL_new" "SSL_set_fd" "SSL_set_bio" "SSL_set_connect_state" "SSL_connect"
-    "BIO_new" "BIO_s_mem" "BIO_read" "BIO_write" "BIO_ctrl_pending" "BIO_free"
-    "SSL_set_alpn_protos" "SSL_get0_alpn_selected" "X509_verify_cert_error_string"
-    "X509_check_host" "X509_check_ip_asc" "a2i_IPADDRESS" "ASN1_OCTET_STRING_free"
-    "d2i_X509")
-  "OpenSSL functions the client handshake surface calls.")
-
 (defcfun-overlay :ssl ("SSL_new" %ssl-new) :pointer (ctx :pointer))
 (defcfun-overlay :ssl ("SSL_set_fd" %ssl-set-fd) :int (ssl :pointer) (fd :int))
 (defcfun-overlay :ssl ("SSL_set_bio" %ssl-set-bio) :void (ssl :pointer) (rbio :pointer) (wbio :pointer))
@@ -48,12 +40,6 @@
 
 (defcfun-overlay :crypto ("d2i_X509" %d2i-x509) :pointer
   (out :pointer) (in :pointer) (len :long))
-
-(let ((missing (remove-if-not (lambda (name) (not (%overlay-foreign-symbol-pointer name)))
-                              *handshake-foreign-functions*)))
-  (when missing
-    (error "cl-stack-ssl: the client handshake surface cannot work with this OpenSSL; missing: ~{foreign function ~a~^, ~}"
-           missing)))
 
 (defun %failed (operation &optional (ret 0))
   "Signal SSL-IO-ERROR for OPERATION, a call with no SSL_get_error code."

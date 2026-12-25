@@ -26,3 +26,6 @@ BIO for it (#65)."
     (error "cl+ssl is not loaded; load system cl-stack-ssl via ASDF/cl-repository"))
   (ensure-system-cert-store :errorp nil)
   (values t +openssl-version+))
+
+;;; Last file: every DEFCFUN-OVERLAY of the system is registered by now (#77).
+(check-ssl-io-surface)
