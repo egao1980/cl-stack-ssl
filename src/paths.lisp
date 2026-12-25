@@ -69,40 +69,60 @@ an unevaluated path). → the CFFI library records it defined."
   (dolist (name names)
     (setf *overlay-libraries* (append (remove name *overlay-libraries*) (list name)))))
 
+(defun %repin-loaded-cl+ssl (ssl crypto)
+  "ABCL, cl+ssl loaded before this system (dexador does that): point its
+library records at CRYPTO and SSL and run cl+ssl:reload, which closes the
+ones its own search opened (the JVM's system LibreSSL on macOS, #74) and
+opens these. → the CFFI names of the records now open on CRYPTO and SSL."
+  (%define-library-paths "DEFINE-LIBCRYPTO-PATH" crypto)
+  (%define-library-paths "DEFINE-LIBSSL-PATH" ssl)
+  (let ((*features* (remove :cl+ssl-foreign-libs-already-loaded *features*)))
+    (uiop:symbol-call "CL+SSL" "RELOAD"))
+  (loop for path in (list crypto ssl)
+        for record = (find-if (lambda (lib)
+                                (let ((p (cffi:foreign-library-pathname lib)))
+                                  (and p (equal (namestring p) (namestring path)))))
+                              (cffi:list-foreign-libraries))
+        when record collect (cffi:foreign-library-name record)))
+
 (defun pin-cl+ssl-libraries ()
   "Make cl+ssl use the overlay's OpenSSL. Returns the libssl path, or NIL when
-there is no overlay. A warning says so when cl+ssl was loaded earlier: its
-libraries are already chosen.
+there is no overlay.
 
 On SBCL, CCL and ECL the overlay libraries are opened here, by absolute path,
 and cl+ssl is told they are loaded (:cl+ssl-foreign-libs-already-loaded), so
 neither loading cl+ssl nor cl+ssl:reload closes and reopens them (#38).
 Reopening libssl on macOS let SBCL re-link its functions to the system
 LibreSSL, which Security.framework loads for the trust store, and SSL_CTX_new
-faulted.
+faulted. There a warning says so when cl+ssl was loaded earlier: it keeps the
+libraries it chose.
 
 On ABCL the paths are only defined and the feature is left off: cl+ssl then
 loads the records itself and binds its crypto functions to libcrypto instead
 of CFFI's :DEFAULT, which resolves the JVM's process-global LibreSSL first
 (#65). cl-stack-ssl/image.lisp sets the feature once cl+ssl is loaded, so a
-later reload still leaves the libraries open."
+later reload still leaves the libraries open. When cl+ssl was loaded earlier
+the records are pointed at the overlay and cl+ssl:reload opens it (#74)."
   (multiple-value-bind (ssl crypto) (overlay-library-files)
     (when ssl
-      (if (find-package "CL+SSL")
-          (warn "cl+ssl was loaded before cl-stack-ssl; it keeps the OpenSSL it found, not ~A" ssl)
-          (let ((records (append (%define-library-paths "DEFINE-LIBCRYPTO-PATH" crypto)
-                                 (%define-library-paths "DEFINE-LIBSSL-PATH" ssl))))
-            (if (member :abcl *features*)
-                (%record-overlay-libraries
-                 (mapcar #'cffi:foreign-library-name records))
-                (progn
-                  (%record-overlay-libraries
-                   (mapcar (lambda (record)
-                             (let ((name (cffi:foreign-library-name record)))
-                               (cffi:load-foreign-library name)
-                               name))
-                           records))
-                  (pushnew :cl+ssl-foreign-libs-already-loaded *features*)))))
+      (cond ((and (find-package "CL+SSL") (member :abcl *features*))
+             (%record-overlay-libraries (%repin-loaded-cl+ssl ssl crypto)))
+            ((find-package "CL+SSL")
+             (warn "cl+ssl was loaded before cl-stack-ssl; it keeps the OpenSSL it found, not ~A" ssl))
+            (t
+             (let ((records (append (%define-library-paths "DEFINE-LIBCRYPTO-PATH" crypto)
+                                    (%define-library-paths "DEFINE-LIBSSL-PATH" ssl))))
+               (if (member :abcl *features*)
+                   (%record-overlay-libraries
+                    (mapcar #'cffi:foreign-library-name records))
+                   (progn
+                     (%record-overlay-libraries
+                      (mapcar (lambda (record)
+                                (let ((name (cffi:foreign-library-name record)))
+                                  (cffi:load-foreign-library name)
+                                  name))
+                              records))
+                     (pushnew :cl+ssl-foreign-libs-already-loaded *features*))))))
       ssl)))
 
 (defun overlay-libraries-open-p ()

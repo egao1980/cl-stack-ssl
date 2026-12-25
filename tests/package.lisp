@@ -1,5 +1,6 @@
 (defpackage #:cl-stack-ssl/tests
-  (:use #:cl #:rove #:cl-stack-ssl))
+  (:use #:cl #:rove #:cl-stack-ssl)
+  (:import-from #:rove-fixtures #:deffixture #:yield #:with-fixture))
 
 (in-package #:cl-stack-ssl/tests)
 

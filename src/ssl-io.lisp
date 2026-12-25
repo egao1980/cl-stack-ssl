@@ -9,23 +9,32 @@
 ;;; no cl+ssl internal function. One cl+ssl internal is used here: the
 ;;; SSL-STREAM slot accessor that holds the SSL* of a stream made by
 ;;; CL+SSL:MAKE-SSL-CLIENT-STREAM or MAKE-SSL-SERVER-STREAM. cl+ssl exports no
-;;; accessor for it. CHECK-SSL-IO-SURFACE runs when this file loads and fails
-;;; with a clear message if it, another entry of *CL+SSL-INTERNALS* or a
-;;; foreign function is missing.
+;;; accessor for it. CHECK-SSL-IO-SURFACE runs when the system loads
+;;; (setup.lisp) and fails with a clear message if it, another entry of
+;;; *CL+SSL-INTERNALS* or a function of *OVERLAY-FOREIGN-FUNCTIONS* is missing.
 
-;;; SSL-ERROR-NAME reads these with #. inside CASE, so their values must exist
-;;; at compile time. DEFCONSTANT alone does not promise that (CLHS: SBCL
-;;; evaluates the value then, CCL does not; cl-stack-ssl#29).
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  (defconstant +ssl-error-none+ 0)
-  (defconstant +ssl-error-ssl+ 1)
-  (defconstant +ssl-error-want-read+ 2)
-  (defconstant +ssl-error-want-write+ 3)
-  (defconstant +ssl-error-want-x509-lookup+ 4)
-  (defconstant +ssl-error-syscall+ 5)
-  (defconstant +ssl-error-zero-return+ 6)
-  (defconstant +ssl-error-want-connect+ 7)
-  (defconstant +ssl-error-want-accept+ 8))
+(defmacro define-ssl-error-codes (&rest pairs)
+  "Each pair (KEYWORD CODE) is one SSL_ERROR_* code of OpenSSL's ssl.h. Defines
+the constant +SSL-ERROR-<KEYWORD>+, SSL-ERROR-NAME (code → keyword) and
+SSL-ERROR-CODE-OF (keyword → code) from the one table (#82)."
+  (let* ((size (1+ (reduce #'max pairs :key #'second)))
+         (names (make-array size :initial-element nil)))
+    (loop for (key code) in pairs do (setf (svref names code) key))
+    `(progn
+       ,@(loop for (key code) in pairs
+               collect `(defconstant ,(intern (format nil "+SSL-ERROR-~A+" (symbol-name key)))
+                          ,code))
+       (defun ssl-error-name (code)
+         "SSL_get_error's CODE as a keyword such as :WANT-READ, or NIL if unknown."
+         (and (typep code '(integer 0 (,size))) (svref ,names code)))
+       (defun ssl-error-code-of (name)
+         "The SSL_ERROR_* code of NAME, a keyword of SSL-ERROR-NAME, or NIL."
+         (case name
+           ,@(loop for (key code) in pairs collect `(,key ,code)))))))
+
+(define-ssl-error-codes
+    (:none 0) (:ssl 1) (:want-read 2) (:want-write 3) (:want-x509-lookup 4)
+  (:syscall 5) (:zero-return 6) (:want-connect 7) (:want-accept 8))
 
 (defconstant +ssl-mode-enable-partial-write+ 1
   "SSL_MODE_ENABLE_PARTIAL_WRITE: SSL_write may return after part of the buffer.")
@@ -33,12 +42,6 @@
   "SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER: a retried SSL_write may pass another address.")
 
 (defconstant +ssl-ctrl-mode+ 33)
-
-(defparameter *ssl-io-foreign-functions*
-  '("SSL_read" "SSL_write" "SSL_get_error" "SSL_pending" "SSL_shutdown"
-    "SSL_free" "SSL_ctrl" "ERR_get_error" "ERR_clear_error" "ERR_error_string_n"
-    "SSL_get1_peer_certificate" "SSL_get_verify_result" "i2d_X509" "X509_free")
-  "OpenSSL functions this surface calls.")
 
 (defcfun-overlay :ssl ("SSL_read" %ssl-read) :int (ssl :pointer) (buf :pointer) (num :int))
 (defcfun-overlay :ssl ("SSL_write" %ssl-write) :int (ssl :pointer) (buf :pointer) (num :int))
@@ -64,19 +67,17 @@
 (defun check-ssl-io-surface ()
   "Signal an error naming what is missing unless every cl+ssl internal this
 system uses (*CL+SSL-INTERNALS*: the SSL-STREAM-HANDLE accessor, the global
-context variables, the condition types) and every OpenSSL function this
-surface calls are present. Runs when cl-stack-ssl loads. → T."
-  (let ((missing (%missing-cl+ssl-internals)))
-    (dolist (name *ssl-io-foreign-functions*)
-      (unless (%overlay-foreign-symbol-pointer name)
-        (setf missing (append missing (list (format nil "foreign function ~a" name))))))
+context variables, the condition types) and every OpenSSL function it binds
+(*OVERLAY-FOREIGN-FUNCTIONS*) are present. Runs when cl-stack-ssl loads,
+after its last file. → T."
+  (let ((missing (append (%missing-cl+ssl-internals)
+                         (mapcar (lambda (name) (format nil "foreign function ~a" name))
+                                 (%missing-overlay-functions)))))
     (when missing
       (error "cl-stack-ssl: the SSL I/O surface cannot work with this cl+ssl / OpenSSL; missing: ~{~a~^, ~}"
              missing))
     (setf *ssl-stream-handle-symbol* (%cl+ssl-symbol "SSL-STREAM-HANDLE"))
     t))
-
-(check-ssl-io-surface)
 
 (defun ssl-stream-handle (ssl-stream)
   "The SSL* (a foreign pointer) of SSL-STREAM, a stream made by
@@ -132,19 +133,6 @@ SSL-IO-ERROR. Holds no key material."))
   (:documentation "An SSL call made through this surface failed. The error
 queue was drained into QUEUE. A TLS-ERROR since 3.5.9.19."))
 
-(defun ssl-error-name (code)
-  "SSL_get_error's CODE as a keyword such as :WANT-READ, or NIL if unknown."
-  (case code
-    (#.+ssl-error-none+ :none)
-    (#.+ssl-error-ssl+ :ssl)
-    (#.+ssl-error-want-read+ :want-read)
-    (#.+ssl-error-want-write+ :want-write)
-    (#.+ssl-error-want-x509-lookup+ :want-x509-lookup)
-    (#.+ssl-error-syscall+ :syscall)
-    (#.+ssl-error-zero-return+ :zero-return)
-    (#.+ssl-error-want-connect+ :want-connect)
-    (#.+ssl-error-want-accept+ :want-accept)))
-
 (defun ssl-error-queue ()
   "Drain this thread's OpenSSL error queue. → its entries as strings, oldest first."
   (cffi:with-foreign-object (buf :char 256)
@@ -157,6 +145,12 @@ queue was drained into QUEUE. A TLS-ERROR since 3.5.9.19."))
   "Signal SSL-IO-ERROR for RET, what OPERATION (a string such as \"SSL_read\")
 returned on SSL, with SSL_get_error's CODE, draining the error queue into it."
   (error 'ssl-io-error :operation operation :ret ret :code code
+                       :queue (ssl-error-queue)))
+
+(defun %openssl-call-failed (operation ret)
+  "Signal SSL-IO-ERROR for OPERATION, a call with no SSL_get_error code, that
+returned RET (WITH-OPENSSL-CALL)."
+  (error 'ssl-io-error :operation operation :ret ret :code +ssl-error-ssl+
                        :queue (ssl-error-queue)))
 
 ;;; SSL calls. None of them locks: OpenSSL allows one thread at a time in an
@@ -236,11 +230,10 @@ handshake."
                  (signal-ssl-io-error ssl size :operation "i2d_X509"
                                                :code +ssl-error-ssl+))
                (let ((der (make-array size :element-type '(unsigned-byte 8))))
-                 (cffi:with-foreign-object (buffer :unsigned-char size)
+                 ;; i2d_X509 writes DER straight into the result vector
+                 (%with-octets-pointer (buffer n) der
                    (cffi:with-foreign-object (cursor :pointer)
                      (setf (cffi:mem-ref cursor :pointer) buffer)
-                     (%i2d-x509 x509 cursor))
-                   (dotimes (i size)
-                     (setf (aref der i) (cffi:mem-aref buffer :unsigned-char i))))
+                     (%i2d-x509 x509 cursor)))
                  (values der (= +x509-v-ok+ (%ssl-get-verify-result ssl)))))
           (%x509-free x509)))))

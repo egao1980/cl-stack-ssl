@@ -1,5 +1,5 @@
 (defsystem "cl-stack-ssl"
-  :version "3.5.9.23"
+  :version "3.5.9.24"
   :description "OpenSSL native overlays for cl-stack; depends on stock cl+ssl"
   :author "Nikolai Matiushev"
   :license "MIT"

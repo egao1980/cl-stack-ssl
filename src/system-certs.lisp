@@ -153,12 +153,10 @@ OpenSSL reads."
 
 (defun %octets-to-base64 (octets)
   "OCTETS in padded base64 (RFC 4648), by libcrypto's EVP_EncodeBlock (#59)."
-  (let ((n (length octets)))
-    (if (zerop n)
-        ""
-        (cffi:with-foreign-objects ((in :uint8 n) (out :uint8 (1+ (* 4 (ceiling n 3)))))
-          (dotimes (i n)
-            (setf (cffi:mem-aref in :uint8 i) (aref octets i)))
+  (if (zerop (length octets))
+      ""
+      (%with-octets-pointer (in n) octets
+        (cffi:with-foreign-object (out :uint8 (1+ (* 4 (ceiling n 3))))
           (let ((len (%evp-encode-block out in n)))
             (cffi:foreign-string-to-lisp out :count len :encoding :ascii))))))
 
@@ -195,14 +193,10 @@ ROOT). NIL: the user cache directory, $XDG_CACHE_HOME/cl-stack-ssl/
 
 (defun %sha256-hex (string)
   "Hex SHA-256 of the ASCII STRING, through the loaded libcrypto."
-  (let ((n (length string)))
-    (cffi:with-foreign-objects ((in :uint8 (max n 1)) (md :uint8 32))
-      (dotimes (i n)
-        (setf (cffi:mem-aref in :uint8 i) (char-code (char string i))))
+  (%with-octets-pointer (in n) (map '(vector (unsigned-byte 8)) #'char-code string)
+    (cffi:with-foreign-object (md :uint8 32)
       (%sha256 in n md)
-      (with-output-to-string (s)
-        (dotimes (i 32)
-          (format s "~(~2,'0x~)" (cffi:mem-aref md :uint8 i)))))))
+      (format nil "~(~{~2,'0x~}~)" (coerce (%foreign-octets md 32) 'list)))))
 
 (defun %store-pem-bundle (ders)
   "Write DERS as a PEM bundle named by its content hash unless that file is
@@ -333,12 +327,7 @@ when ANCHORP, a system anchor."
   (defconstant +cf-number-sint32-type+ 3)
   (defconstant +cf-string-encoding-utf8+ #x08000100)
   (defun %cfdata-octets (data)
-    (let* ((len (%cf-data-get-length data))
-           (ptr (%cf-data-get-byte-ptr data))
-           (out (make-array len :element-type '(unsigned-byte 8))))
-      (loop for i below len
-            do (setf (aref out i) (cffi:mem-aref ptr :uint8 i)))
-      out))
+    (%foreign-octets (%cf-data-get-byte-ptr data) (%cf-data-get-length data)))
 
   (defun %sec-cert-der (cert)
     (let ((data (%sec-certificate-copy-data cert)))
@@ -476,14 +465,16 @@ of an out pointer → OSStatus), then release the array. Nothing on failure."
     (store :pointer)
     (flags :uint32))
 
+  (cffi:defcstruct cert-context      ; wincrypt.h CERT_CONTEXT
+    (encoding-type :uint32)
+    (encoded :pointer)
+    (encoded-size :uint32)
+    (info :pointer)
+    (store :pointer))
   ;; CERT_CONTEXT on x64: DWORD, pad, BYTE*, DWORD, pad, CERT_INFO*, HCERTSTORE
   (defun %cert-context-der (ctx)
-    (let* ((ptr (cffi:mem-ref ctx :pointer 8))
-           (len (cffi:mem-ref ctx :uint32 16))
-           (out (make-array len :element-type '(unsigned-byte 8))))
-      (loop for i below len
-            do (setf (aref out i) (cffi:mem-aref ptr :uint8 i)))
-      out))
+    (%foreign-octets (cffi:foreign-slot-value ctx '(:struct cert-context) 'encoded)
+                     (cffi:foreign-slot-value ctx '(:struct cert-context) 'encoded-size)))
 
   (defun %export-windows-root-pem ()
     (%ensure-crypt32)
@@ -575,15 +566,17 @@ of an out pointer → OSStatus), then release the array. Nothing on failure."
   "SSL_CTX_load_verify_locations: add the CA file PATH, a native namestring (with
 DIRECTORY, a hashed CA directory), to CTX's trust store. Signals
 SYSTEM-CERT-STORE-ERROR when OpenSSL rejects it."
-  (%err-clear-error)
   (cffi:with-foreign-string (p path)
-    (unless (= 1 (if directory
-                     (%ssl-ctx-load-verify-locations ctx (cffi:null-pointer) p)
-                     (%ssl-ctx-load-verify-locations ctx p (cffi:null-pointer))))
-      (%err-clear-error)
-      (error 'system-cert-store-error
-             :message (format nil "OpenSSL rejected the CA ~:[file~;directory~] ~a"
-                              directory path)))))
+    (with-openssl-call ("SSL_CTX_load_verify_locations"
+                        :fail (lambda (ret)
+                                (declare (ignore ret))
+                                (%err-clear-error)
+                                (error 'system-cert-store-error
+                                       :message (format nil "OpenSSL rejected the CA ~:[file~;directory~] ~a"
+                                                        directory path))))
+      (if directory
+          (%ssl-ctx-load-verify-locations ctx (cffi:null-pointer) p)
+          (%ssl-ctx-load-verify-locations ctx p (cffi:null-pointer))))))
 
 (defun %apply-descriptor (ctx descriptor &key setenv)
   (let ((source (getf descriptor :source))

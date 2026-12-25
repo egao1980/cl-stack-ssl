@@ -31,6 +31,36 @@ system's)."
                  "OpenSSL 3.5's hybrid key share: libssl is OpenSSL, not LibreSSL")))
       (restore-ssl-state))))
 
+;;; #74: on ABCL dexador loads cl+ssl before cl-stack-ssl, and cl+ssl's own
+;;; search opens the JVM's system LibreSSL on macOS. Pinning the libraries
+;;; then still moves cl+ssl to the overlay.
+(deftest pin-after-cl+ssl-moves-it-to-the-overlay
+  #-abcl (skip "ABCL only: elsewhere a late pin warns and keeps cl+ssl's libraries (#38)")
+  #+abcl
+  (let ((ssl (cl-stack-ssl/paths:overlay-library-files)))
+    (if (null ssl)
+        (skip "no overlay in this checkout")
+        (unwind-protect
+             (let ((system "/usr/lib/libssl.48.dylib"))
+               (when (uiop:os-macosx-p)
+                 ;; Where cl+ssl's own search lands under the JVM on macOS (the file is in
+                 ;; the dyld shared cache, not on disk).
+                 (eval `(cl+ssl/config:define-libcrypto-path "/usr/lib/libcrypto.46.dylib"))
+                 (eval `(cl+ssl/config:define-libssl-path ,system))
+                 (let ((*features* (remove :cl+ssl-foreign-libs-already-loaded *features*)))
+                   (cl+ssl:reload))
+                 (ok (equal system (namestring (openssl-library-pathname :ssl)))
+                     "the setup put cl+ssl on the system LibreSSL"))
+               (ok (equal (namestring ssl)
+                          (namestring (cl-stack-ssl/paths:pin-cl+ssl-libraries)))
+                   "the pin returns the overlay's libssl")
+               (ok (equal (namestring ssl) (namestring (openssl-library-pathname :ssl)))
+                   (format nil "cl+ssl's libssl after the pin: ~a" (openssl-library-pathname :ssl)))
+               (ok (check-ssl-io-surface) "the SSL I/O surface check passes")
+               (ok (%expected-version-p (%openssl-version-string) (%openssl-version-string))
+                   (format nil "libcrypto: ~a" (%openssl-version-string))))
+          (restore-ssl-state)))))
+
 ;;; The saved image calls cl+ssl:reload when it starts, as cl+ssl's manual
 ;;; says to.
 

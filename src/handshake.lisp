@@ -10,14 +10,6 @@
 ;;; cl+ssl opened, as in ssl-io.lisp. The host name check is OpenSSL's
 ;;; X509_check_host / X509_check_ip_asc (since 3.5.9.19).
 
-(defparameter *handshake-foreign-functions*
-  '("SSL_new" "SSL_set_fd" "SSL_set_bio" "SSL_set_connect_state" "SSL_connect"
-    "BIO_new" "BIO_s_mem" "BIO_read" "BIO_write" "BIO_ctrl_pending" "BIO_free"
-    "SSL_set_alpn_protos" "SSL_get0_alpn_selected" "X509_verify_cert_error_string"
-    "X509_check_host" "X509_check_ip_asc" "a2i_IPADDRESS" "ASN1_OCTET_STRING_free"
-    "d2i_X509")
-  "OpenSSL functions the client handshake surface calls.")
-
 (defcfun-overlay :ssl ("SSL_new" %ssl-new) :pointer (ctx :pointer))
 (defcfun-overlay :ssl ("SSL_set_fd" %ssl-set-fd) :int (ssl :pointer) (fd :int))
 (defcfun-overlay :ssl ("SSL_set_bio" %ssl-set-bio) :void (ssl :pointer) (rbio :pointer) (wbio :pointer))
@@ -49,37 +41,22 @@
 (defcfun-overlay :crypto ("d2i_X509" %d2i-x509) :pointer
   (out :pointer) (in :pointer) (len :long))
 
-(let ((missing (remove-if-not (lambda (name) (not (%overlay-foreign-symbol-pointer name)))
-                              *handshake-foreign-functions*)))
-  (when missing
-    (error "cl-stack-ssl: the client handshake surface cannot work with this OpenSSL; missing: ~{foreign function ~a~^, ~}"
-           missing)))
-
-(defun %failed (operation &optional (ret 0))
-  "Signal SSL-IO-ERROR for OPERATION, a call with no SSL_get_error code."
-  (error 'ssl-io-error :operation operation :ret ret :code +ssl-error-ssl+
-                       :queue (ssl-error-queue)))
-
 ;;; The SSL object
 
 (defun ssl-new (context)
   "SSL_new: a new SSL* on CONTEXT, an SSL_CTX (CURRENT-GLOBAL-CONTEXT, or one
 from CL+SSL:MAKE-CONTEXT). SSL-FREE frees it. Signals SSL-IO-ERROR when
 OpenSSL makes none."
-  (%err-clear-error)
-  (let ((ssl (%ssl-new context)))
-    (when (cffi:null-pointer-p ssl)
-      (%failed "SSL_new"))
-    ssl))
+  (with-openssl-call ("SSL_new" :ok :non-null)
+    (%ssl-new context)))
 
 (defun ssl-set-fd (ssl fd)
   "SSL_set_fd: SSL reads and writes the socket descriptor FD (an integer)
 through a socket BIO. FD keeps its blocking mode: on a non-blocking one the
 SSL calls answer WANT_READ / WANT_WRITE. The descriptor stays the caller's:
 SSL-FREE does not close it. → T."
-  (%err-clear-error)
-  (when (zerop (%ssl-set-fd ssl fd))
-    (%failed "SSL_set_fd"))
+  (with-openssl-call ("SSL_set_fd" :ok :non-zero)
+    (%ssl-set-fd ssl fd))
   t)
 
 (defun ssl-set-bio (ssl rbio wbio)
@@ -109,36 +86,31 @@ thread's error queue is cleared first, as SSL_get_error needs."
 
 (defun ssl-set-hostname (ssl hostname)
   "Send HOSTNAME, a string, as the server name (SNI) in SSL's ClientHello. → T."
-  (%err-clear-error)
   (cffi:with-foreign-string (name hostname)
-    (when (zerop (%ssl-ctrl ssl +ssl-ctrl-set-tlsext-hostname+
-                            +tlsext-nametype-host-name+ name))
-      (%failed "SSL_set_tlsext_host_name")))
+    (with-openssl-call ("SSL_set_tlsext_host_name" :ok :non-zero)
+      (%ssl-ctrl ssl +ssl-ctrl-set-tlsext-hostname+ +tlsext-nametype-host-name+ name)))
   t)
 
 (defun %alpn-wire (protocols)
-  "PROTOCOLS in ALPN wire format: each name's length octet, then its octets."
-  (let ((wire (make-array 0 :element-type '(unsigned-byte 8)
-                            :adjustable t :fill-pointer 0)))
-    (dolist (p protocols wire)
-      (check-type p string)
-      (unless (and (<= 1 (length p) 255) (every (lambda (c) (< 0 (char-code c) 128)) p))
-        (error "ALPN protocol name ~s: 1 to 255 ASCII characters" p))
-      (vector-push-extend (length p) wire)
-      (loop for c across p do (vector-push-extend (char-code c) wire)))))
+  "PROTOCOLS in ALPN wire format, a simple octet vector: each name's length
+octet, then its octets."
+  (%simple-octets
+   (loop for p in protocols
+         do (check-type p string)
+            (unless (and (<= 1 (length p) 255) (every (lambda (c) (< 0 (char-code c) 128)) p))
+              (error "ALPN protocol name ~s: 1 to 255 ASCII characters" p))
+         collect (length p)
+         append (map 'list #'char-code p))))
 
 (defun ssl-set-alpn-protocols (ssl protocols)
   "Offer PROTOCOLS, a list of strings such as (\"h2\" \"http/1.1\"), most
 wanted first, by ALPN (RFC 7301) in SSL's ClientHello. NIL offers none. → T."
-  (let* ((wire (%alpn-wire protocols))
-         (n (length wire)))
-    (when (plusp n)
-      (cffi:with-foreign-object (buf :unsigned-char n)
-        (dotimes (i n)
-          (setf (cffi:mem-aref buf :unsigned-char i) (aref wire i)))
+  (let ((wire (%alpn-wire protocols)))
+    (when (plusp (length wire))
+      (%with-octets-pointer (buf n) wire
         ;; 0 is success here, unlike most of libssl
-        (unless (zerop (%ssl-set-alpn-protos ssl buf n))
-          (%failed "SSL_set_alpn_protos")))))
+        (with-openssl-call ("SSL_set_alpn_protos" :ok :zero)
+          (%ssl-set-alpn-protos ssl buf n)))))
   t)
 
 (defun ssl-selected-alpn-protocol (ssl)
@@ -149,9 +121,7 @@ selected none. Call it after the handshake."
     (let ((n (cffi:mem-ref len :unsigned-int))
           (p (cffi:mem-ref data :pointer)))
       (unless (or (zerop n) (cffi:null-pointer-p p))
-        (let ((name (make-string n)))
-          (dotimes (i n name)
-            (setf (char name i) (code-char (cffi:mem-aref p :unsigned-char i)))))))))
+        (map 'string #'code-char (%foreign-octets p n))))))
 
 ;;; Memory BIOs
 
@@ -159,11 +129,8 @@ selected none. Call it after the handshake."
   "A new, empty memory BIO (BIO_s_mem). Reading an empty one asks to retry,
 so an SSL call on it answers WANT_READ, not end of file. SSL-SET-BIO takes it
 over; one that never went to an SSL* is freed with BIO-FREE."
-  (%err-clear-error)
-  (let ((bio (%bio-new (%bio-s-mem))))
-    (when (cffi:null-pointer-p bio)
-      (%failed "BIO_new"))
-    bio))
+  (with-openssl-call ("BIO_new" :ok :non-null)
+    (%bio-new (%bio-s-mem))))
 
 (defun bio-free (bio)
   "BIO_free, for a BIO no SSL* owns."
@@ -255,22 +222,19 @@ For a caller that holds the peer's DER octets and no SSL*, such as a
 DER as one certificate."
   (check-type der vector)
   (check-type host string)
-  (let* ((size (length der))
-         (x509 (cffi:with-foreign-object (buffer :unsigned-char (max size 1))
-                 (dotimes (i size)
-                   (setf (cffi:mem-aref buffer :unsigned-char i) (aref der i)))
-                 (cffi:with-foreign-object (cursor :pointer)
-                   (setf (cffi:mem-ref cursor :pointer) buffer)
-                   (%err-clear-error)
-                   (let ((x509 (%d2i-x509 (cffi:null-pointer) cursor size)))
-                     (%err-clear-error)
-                     (cond ((cffi:null-pointer-p x509) nil)
-                           ((/= size (- (cffi:pointer-address (cffi:mem-ref cursor :pointer))
-                                        (cffi:pointer-address buffer)))
-                            ;; octets left over after the certificate
-                            (%x509-free x509)
-                            nil)
-                           (t x509)))))))
+  (let ((x509 (%with-octets-pointer (buffer size) der
+                (cffi:with-foreign-object (cursor :pointer)
+                  (setf (cffi:mem-ref cursor :pointer) buffer)
+                  (%err-clear-error)
+                  (let ((x509 (%d2i-x509 (cffi:null-pointer) cursor size)))
+                    (%err-clear-error)
+                    (cond ((cffi:null-pointer-p x509) nil)
+                          ((/= size (- (cffi:pointer-address (cffi:mem-ref cursor :pointer))
+                                       (cffi:pointer-address buffer)))
+                           ;; octets left over after the certificate
+                           (%x509-free x509)
+                           nil)
+                          (t x509)))))))
     (unless x509
       (error 'ssl-verify-error
              :hostname host

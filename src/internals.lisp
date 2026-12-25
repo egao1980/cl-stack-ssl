@@ -50,6 +50,17 @@ cl-stack-ssl uses.")
 ;;; hold the overlay files (paths.lisp), so pass them as :LIBRARY. Elsewhere
 ;;; CFFI's default lookup finds the overlay as before.
 
+(defvar *overlay-foreign-functions* '()
+  "Every OpenSSL function bound with DEFCFUN-OVERLAY, as (C-NAME . WHICH) with
+WHICH :CRYPTO or :SSL, in definition order. CHECK-SSL-IO-SURFACE looks each
+one up when the system loads (#77).")
+
+(defun %register-overlay-function (c-name which)
+  (unless (assoc c-name *overlay-foreign-functions* :test #'string=)
+    (setf *overlay-foreign-functions*
+          (append *overlay-foreign-functions* (list (cons c-name which)))))
+  c-name)
+
 #+abcl
 (defun %overlay-library-symbols ()
   "The CFFI names of cl+ssl/config's libcrypto and libssl records, in load
@@ -61,17 +72,21 @@ order, on ABCL; NIL elsewhere."
 (defmacro defcfun-overlay (which name-and-options return-type &body args)
   "CFFI DEFCFUN of an OpenSSL function of the overlay: WHICH :CRYPTO or :SSL.
 On ABCL pass that library record as :LIBRARY so the call does not resolve to
-the JVM's process-global LibreSSL; elsewhere plain CFFI:DEFCFUN."
+the JVM's process-global LibreSSL; elsewhere plain CFFI:DEFCFUN. The C name is
+recorded in *OVERLAY-FOREIGN-FUNCTIONS*."
   (let ((library (ecase which
                    (:crypto (find-symbol "LIBCRYPTO" "CL+SSL/CONFIG"))
                    (:ssl (find-symbol "LIBSSL" "CL+SSL/CONFIG")))))
-    `(cffi:defcfun ,(append name-and-options (list :library library))
-         ,return-type ,@args)))
+    `(progn
+       (%register-overlay-function ,(first name-and-options) ,which)
+       (cffi:defcfun ,(append name-and-options (list :library library))
+           ,return-type ,@args))))
 
 #-abcl
 (defmacro defcfun-overlay (which name-and-options return-type &body args)
-  (declare (ignore which))
-  `(cffi:defcfun ,name-and-options ,return-type ,@args))
+  `(progn
+     (%register-overlay-function ,(first name-and-options) ,which)
+     (cffi:defcfun ,name-and-options ,return-type ,@args)))
 
 #+abcl
 (defun %overlay-foreign-symbol-pointer (name)
@@ -89,6 +104,63 @@ On ABCL look in each loaded overlay library record; elsewhere CFFI's default."
 #-abcl
 (defun %overlay-foreign-symbol-pointer (name)
   (cffi:foreign-symbol-pointer name))
+
+(defun %missing-overlay-functions ()
+  "C names of *OVERLAY-FOREIGN-FUNCTIONS* the loaded OpenSSL lacks."
+  (remove-if #'%overlay-foreign-symbol-pointer
+             (mapcar #'car *overlay-foreign-functions*)))
+
+(defun %openssl-ok-p (ok ret)
+  "True when RET, the return of an OpenSSL call, is a success by OK: :NON-NULL,
+:ONE, :NON-ZERO, :ZERO, or a function of RET."
+  (case ok
+    (:non-null (not (cffi:null-pointer-p ret)))
+    (:one (eql 1 ret))
+    (:non-zero (not (eql 0 ret)))
+    (:zero (eql 0 ret))
+    (t (funcall ok ret))))
+
+(defmacro with-openssl-call ((operation &key (ok :one) fail) &body call)
+  "Clear this thread's OpenSSL error queue, run CALL, test its value with OK
+(:NON-NULL, :ONE, :NON-ZERO, :ZERO, or a function of the value). On failure
+call FAIL, a function, with the value; without FAIL signal SSL-IO-ERROR for
+OPERATION, the C name, with the drained queue (#79). → the value."
+  (let ((ret (gensym "RET")))
+    `(progn
+       (%err-clear-error)
+       (let ((,ret (progn ,@call)))
+         (unless (%openssl-ok-p ,ok ,ret)
+           ,(if fail
+                `(funcall ,fail ,ret)
+                `(%openssl-call-failed ,operation ,ret)))
+         ,ret))))
+
+;;; Octets between Lisp and foreign memory (#78): one copy path.
+
+(defun %foreign-octets (pointer count)
+  "COUNT octets at the foreign POINTER as a fresh (simple-array (unsigned-byte
+8) (*))."
+  (let ((out (make-array count :element-type '(unsigned-byte 8))))
+    (dotimes (i count out)
+      (setf (aref out i) (cffi:mem-aref pointer :uint8 i)))))
+
+(defun %simple-octets (octets)
+  "OCTETS, a vector of octets, as a (simple-array (unsigned-byte 8) (*)): itself
+when it is one, else a copy."
+  (if (typep octets '(simple-array (unsigned-byte 8) (*)))
+      octets
+      (coerce octets '(simple-array (unsigned-byte 8) (*)))))
+
+(defmacro %with-octets-pointer ((pointer size) octets &body body)
+  "Run BODY with POINTER at the data of OCTETS (a non-simple or non-octet
+vector is copied into a simple octet vector first) and SIZE its length.
+Writes through POINTER land in that vector."
+  (let ((v (gensym "OCTETS")))
+    `(let* ((,v (%simple-octets ,octets))
+            (,size (length ,v)))
+       (declare (ignorable ,size))
+       (cffi:with-pointer-to-vector-data (,pointer ,v)
+         ,@body))))
 
 (defcfun-overlay :crypto ("ERR_clear_error" %err-clear-error) :void)
 

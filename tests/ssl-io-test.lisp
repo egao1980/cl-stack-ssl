@@ -85,6 +85,30 @@ here. → CLIENT-FN's value and SERVER-FN's (or the condition it signalled)."
     (ok (and e (search "NO-SUCH-INTERNAL" (princ-to-string e))) "and names it"))
   (ok (eq t (check-ssl-io-surface)) "the real list is complete"))
 
+;;; #77: DEFCFUN-OVERLAY records each C name; the load check reads that list.
+(deftest overlay-function-registry
+  (let ((names (mapcar #'car cl-stack-ssl::*overlay-foreign-functions*)))
+    (dolist (name '("SSL_read" "SSL_write" "SSL_get_error" "SSL_pending" "SSL_shutdown"
+                    "SSL_free" "SSL_ctrl" "ERR_get_error" "ERR_clear_error" "ERR_error_string_n"
+                    "SSL_get1_peer_certificate" "SSL_get_verify_result" "i2d_X509" "X509_free"
+                    "SSL_new" "SSL_set_fd" "SSL_set_bio" "SSL_set_connect_state" "SSL_connect"
+                    "BIO_new" "BIO_s_mem" "BIO_read" "BIO_write" "BIO_ctrl_pending" "BIO_free"
+                    "SSL_set_alpn_protos" "SSL_get0_alpn_selected" "X509_verify_cert_error_string"
+                    "X509_check_host" "X509_check_ip_asc" "a2i_IPADDRESS" "ASN1_OCTET_STRING_free"
+                    "d2i_X509" "SHA256" "SSL_CTX_set_cipher_list"))
+      (ok (member name names :test #'string=) name))
+    (ok (= (length names) (length (remove-duplicates names :test #'string=))) "each name once")
+    (ok (null (cl-stack-ssl::%missing-overlay-functions)) "all present in this OpenSSL")))
+
+(deftest surface-check-names-a-missing-foreign-function
+  (let ((e (let ((cl-stack-ssl::*overlay-foreign-functions*
+                   (append cl-stack-ssl::*overlay-foreign-functions*
+                           '(("NO_such_function" . :ssl)))))
+             (handler-case (progn (check-ssl-io-surface) nil)
+               (error (e) e)))))
+    (ok e "the check fails")
+    (ok (and e (search "foreign function NO_such_function" (princ-to-string e))) "and names it")))
+
 (deftest src-names-no-cl+ssl-internal
   "#59: cl+ssl internals are looked up through the checked list, never read as
 cl+ssl::name, so a renamed one cannot fail at read time or, for a SETF, make a
@@ -149,6 +173,49 @@ new variable."
           (format nil "close_notify reads as ~s" eof))
       (ok detached "setf ssl-stream-handle detaches the SSL object")
       (ok (integerp shutdown) "ssl-shutdown answers"))))
+
+;;; #82: one table for the SSL_ERROR_* codes, both ways.
+(deftest-parametrize ssl-error-codes-map-both-ways
+    ((name code constant)
+     (:none 0 +ssl-error-none+)
+     (:ssl 1 +ssl-error-ssl+)
+     (:want-read 2 +ssl-error-want-read+)
+     (:want-write 3 +ssl-error-want-write+)
+     (:want-x509-lookup 4 +ssl-error-want-x509-lookup+)
+     (:syscall 5 +ssl-error-syscall+)
+     (:zero-return 6 +ssl-error-zero-return+)
+     (:want-connect 7 +ssl-error-want-connect+)
+     (:want-accept 8 +ssl-error-want-accept+))
+  (ok (eql code constant) (format nil "the constant for ~s is ~a" name code))
+  (ok (eq name (ssl-error-name code)) (format nil "ssl-error-name ~a" code))
+  (ok (eql code (cl-stack-ssl::ssl-error-code-of name)) (format nil "ssl-error-code-of ~s" name)))
+
+(deftest ssl-error-name-of-an-unknown-code
+  (ok (null (ssl-error-name 9)))
+  (ok (null (ssl-error-name -1)))
+  (ok (null (ssl-error-name :want-read)) "not a code")
+  (ok (null (cl-stack-ssl::ssl-error-code-of :no-such-error))))
+
+;;; #78: one copy path between octet vectors and foreign memory.
+(deftest-parametrize foreign-octets-round-trip
+    ((size)
+     (0)
+     (1)
+     (4096))
+  (let ((octets (make-array size :element-type '(unsigned-byte 8))))
+    (dotimes (i size) (setf (aref octets i) (mod (* 7 i) 256)))
+    (let ((back (cl-stack-ssl::%with-octets-pointer (p n) octets
+                  (cl-stack-ssl::%foreign-octets p n))))
+      (ok (typep back '(simple-array (unsigned-byte 8) (*))) "a simple octet vector")
+      (ok (equalp octets back) (format nil "~a octets survive the trip" size)))))
+
+(deftest foreign-octets-from-a-displaced-vector
+  (let* ((base (coerce '(9 8 7 6 5 4) '(vector (unsigned-byte 8))))
+         (window (make-array 3 :element-type '(unsigned-byte 8)
+                               :displaced-to base :displaced-index-offset 2))
+         (back (cl-stack-ssl::%with-octets-pointer (p n) window
+                 (cl-stack-ssl::%foreign-octets p n))))
+    (ok (equalp #(7 6 5) back) (format nil "the displaced window: ~s" back))))
 
 (deftest ssl-io-error-reports
   (let ((c (make-condition 'ssl-io-error :operation "SSL_read" :ret -1

@@ -103,7 +103,10 @@ uses a Lisp BIO, so the raw `ssl-read` / `ssl-write` surface on a cl+ssl
 stream is for descriptor BIOs; use cl+ssl's stream I/O or `make-memory-bio` on
 ABCL. Staging `SSL_CERT_FILE` / `SSL_CERT_DIR` goes through libc because
 `(setf uiop:getenv)` is not implemented on ABCL. A cl+ssl fasl compiled by an
-older cl-stack-ssl is detected at load and recompiled from source.
+older cl-stack-ssl is detected at load and recompiled from source. Since
+3.5.9.24 a cl+ssl loaded before cl-stack-ssl (dexador does that) is moved to
+the overlay with `cl+ssl:reload`; it had opened the JVM's system LibreSSL on
+macOS (#74). Elsewhere a late load still warns and keeps cl+ssl's libraries.
 
 CCL saved images on macOS work since 3.5.9.13. CCL reopens a saved image's
 libraries newest first, so Security.framework (and its LibreSSL) came back
