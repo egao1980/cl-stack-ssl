@@ -72,4 +72,7 @@
      (:hostname :chain "a.test" t nil))
   (ok (eq runs (cl-stack-ssl::%verify-check-p check mode :hostname hostname
                                                          :certificate certificate))
-      "the shipped rules"))
+      "the shipped rules")
+  (ok (eq runs (cl-stack-ssl/rules:policy-verify-check-p check mode :hostname hostname
+                                                                    :certificate certificate))
+      "the policy"))

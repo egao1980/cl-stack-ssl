@@ -10,6 +10,7 @@
   :components ((:file "package")
                (:file "internals")
                (:file "trust-rules")
+               (:file "verify-rules")
                (:file "system-certs")
                (:file "image")
                (:file "ssl-io")
@@ -51,10 +52,13 @@
   :components ((:file "paths")))
 
 (defsystem "cl-stack-ssl/rules"
-  :description "The macOS trust-settings rules as policies (#81) and the generator of src/trust-rules.lisp; tests only, cl-stack-ssl does not load it"
+  :description "cl-stack-ssl's rules as policies (#81, #84) and the generator of their plain-CL form in src/; tests only, cl-stack-ssl does not load it"
   :depends-on ("cl-stack-ssl" (:version "policy-protocol" "0.7.1"))
   :pathname "rules"
-  :components ((:file "trust-settings")))
+  :serial t
+  :components ((:file "trust-settings")
+               (:file "verify-mode")
+               (:file "generate")))
 
 (defsystem "cl-stack-ssl/tests"
   :depends-on ("cl-stack-ssl" "cl-stack-ssl/rules" (:version "logic-backend-datalog" "0.8.1") (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2") "usocket" "bordeaux-threads" "trivial-gray-streams")

@@ -215,17 +215,18 @@ into the bundle, by KEEP-P and VERDICT (the shipped rules by default)."
                 until (eq form eof)
                 collect form)))))
 
-(deftest trust-rules-match-the-policies
-  "src/trust-rules.lisp is what WRITE-TRUST-RULES makes from the policies now:
-regenerate it after changing rules/trust-settings.lisp."
-  (ok (equal (cl-stack-ssl/rules:trust-rules-forms)
-             (%read-forms (cl-stack-ssl/rules:trust-rules-pathname)))
-      "run (cl-stack-ssl/rules:write-trust-rules) and commit src/trust-rules.lisp")
-  (let ((copy (merge-pathnames (format nil "trust-rules-~36R.lisp" (random (expt 36 8)))
-                               (uiop:temporary-directory))))
+(deftest generated-rules-match-the-policies
+  "Each generated file in src/ is what WRITE-GENERATED-RULES makes from the
+policies now: regenerate after changing a policy in rules/."
+  (let ((directory (merge-pathnames (format nil "generated-rules-~36R/" (random (expt 36 8)))
+                                    (uiop:temporary-directory))))
     (unwind-protect
-         (progn (cl-stack-ssl/rules:write-trust-rules copy)
-           (ok (equal (%read-forms copy)
-                      (%read-forms (cl-stack-ssl/rules:trust-rules-pathname)))
-               "the written file reads back as the committed one"))
-      (when (probe-file copy) (delete-file copy)))))
+         (progn
+           (cl-stack-ssl/rules:write-generated-rules directory)
+           (dolist (path (cl-stack-ssl/rules:generated-paths))
+             (let ((committed (%read-forms (asdf:system-relative-pathname "cl-stack-ssl" path))))
+               (ok (equal (cl-stack-ssl/rules:generated-forms path) committed)
+                   (format nil "~a: run (cl-stack-ssl/rules:write-generated-rules) and commit it" path))
+               (ok (equal (%read-forms (merge-pathnames path directory)) committed)
+                   (format nil "~a: a fresh generation reads back as the committed file" path)))))
+      (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore))))

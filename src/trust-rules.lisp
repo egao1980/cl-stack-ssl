@@ -1,6 +1,6 @@
 ;;; Generated from rules/trust-settings.lisp by
-;;; (cl-stack-ssl/rules:write-trust-rules). Do not edit:
-;;; change the policies there and regenerate (#81).
+;;; (cl-stack-ssl/rules:write-generated-rules). Do not edit:
+;;; change the policies there and regenerate.
 
 (in-package :cl-stack-ssl)
 

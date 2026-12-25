@@ -4,16 +4,16 @@
                 #:parse-policy #:evaluate-policy #:decision-effect #:policy-to-lisp)
   (:export #:*trust-settings-entry-policy* #:*trust-settings-domain-policy*
            #:policy-verdict #:policy-keep-p
-           #:trust-rules-forms #:trust-rules-pathname #:write-trust-rules))
+           #:*verify-mode-policy* #:policy-verify-check-p
+           #:generated-paths #:generated-forms #:write-generated-rules))
 
 (in-package #:cl-stack-ssl/rules)
 
 ;;; #81: the macOS trust-settings rules (#58) in the logic family, the source
 ;;; of truth for %TRUST-SETTINGS-VERDICT and %KEYCHAIN-ANCHOR-P
 ;;; (src/system-certs.lisp). cl-stack-ssl runs src/trust-rules.lisp, made from
-;;; these policies by WRITE-TRUST-RULES (policy-protocol:policy-to-lisp), and
-;;; does not load the logic stack (load cost measured in #81). Change a rule
-;;; here, then run (cl-stack-ssl/rules:write-trust-rules) and commit both.
+;;; these policies by WRITE-GENERATED-RULES (rules/generate.lisp), and does
+;;; not load the logic stack (load cost measured in #81).
 
 (defparameter *trust-settings-entry-policy*
   (parse-policy
@@ -67,33 +67,3 @@
    (lambda (facts)
      (decision-effect
       (evaluate-policy *trust-settings-domain-policy* (list :action "tls" :context facts))))))
-
-(defun trust-rules-forms ()
-  "The forms of src/trust-rules.lisp: the in-package form, then the entry and
-domain policies as plain functions (POLICY-TO-LISP)."
-  (list '(in-package :cl-stack-ssl)
-        (policy-to-lisp *trust-settings-entry-policy*
-                        :function-name 'cl-stack-ssl::%trust-entry-decision)
-        (policy-to-lisp *trust-settings-domain-policy*
-                        :function-name 'cl-stack-ssl::%trust-domain-decision)))
-
-(defun trust-rules-pathname ()
-  (asdf:system-relative-pathname "cl-stack-ssl" "src/trust-rules.lisp"))
-
-(defun write-trust-rules (&optional (pathname (trust-rules-pathname)))
-  "Write TRUST-RULES-FORMS to PATHNAME (default: src/trust-rules.lisp)."
-  (with-open-file (out pathname :direction :output :if-exists :supersede
-                                :external-format :utf-8)
-    (with-standard-io-syntax
-        (let ((*package* (find-package '#:cl-stack-ssl))
-              (*print-case* :downcase)
-              (*print-pretty* t)
-              (*print-right-margin* 80))
-          (format out ";;; Generated from rules/trust-settings.lisp by~%~
-                     ;;; (cl-stack-ssl/rules:write-trust-rules). Do not edit:~%~
-                     ;;; change the policies there and regenerate (#81).~%")
-          (dolist (form (trust-rules-forms))
-            (terpri out)
-            (write form :stream out)
-            (terpri out)))))
-  pathname)

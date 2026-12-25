@@ -242,16 +242,18 @@ DER as one certificate."
     (unwind-protect (%certificate-names-host-p x509 host)
       (%x509-free x509))))
 
-(defun %verify-check-p (check mode &key hostname certificate)
+(defun %verify-check-p (check mode &key hostname certificate (decide #'%verify-mode-decision))
   "True when verify MODE (NIL :REQUIRED :OPTIONAL :CHAIN) runs CHECK:
 :CHAIN the chain result (any check at all), :CERTIFICATE a certificate is
 needed, :HOST the certificate must name HOSTNAME (given HOSTNAME and a
-CERTIFICATE presented), :HOSTNAME the caller must give HOSTNAME."
-  (ecase check
-    (:chain (and mode t))
-    (:certificate (and (member mode '(:required :chain)) t))
-    (:host (and (member mode '(:required :optional)) hostname certificate t))
-    (:hostname (and (member mode '(:required :optional)) t))))
+CERTIFICATE presented), :HOSTNAME the caller must give HOSTNAME. DECIDE maps
+the facts to :PERMIT (run it) or another effect (default: the generated
+rules, src/verify-rules.lisp, from rules/verify-mode.lisp)."
+  (check-type check (member :chain :certificate :host :hostname))
+  (eq :permit
+      (funcall decide (append (list (list :check check) (list :mode (or mode :none)))
+                              (when hostname (list (list :hostname)))
+                              (when certificate (list (list :certificate)))))))
 
 (defun ssl-verify-peer (ssl hostname &key (mode :required))
   "Check the server of SSL after its handshake. MODE :REQUIRED needs a
