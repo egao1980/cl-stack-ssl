@@ -77,16 +77,25 @@ OpenSSL's default list, hybrid ML-KEM first). NIL for MIN-VERSION or
 CIPHER-LIST leaves that setting alone. → the SSL_CTX pointer. Signals
 TLS-DEFAULTS-ERROR when OpenSSL rejects a value."
   (let ((ctx (%resolve-ctx context)))
-    (when (and min-version
-               (/= 1 (%ssl-ctx-ctrl ctx +ssl-ctrl-set-min-proto-version+ min-version
-                                    (cffi:null-pointer))))
-      (%tls-defaults-fail (format nil "minimum version #x~x" min-version)))
-    (when (and cipher-list (/= 1 (%ssl-ctx-set-cipher-list ctx cipher-list)))
-      (%tls-defaults-fail (format nil "cipher list ~s" cipher-list)))
+    (when min-version
+      (with-openssl-call ("SSL_CTX_set_min_proto_version"
+                          :fail (lambda (ret)
+                                  (declare (ignore ret))
+                                  (%tls-defaults-fail (format nil "minimum version #x~x" min-version))))
+        (%ssl-ctx-ctrl ctx +ssl-ctrl-set-min-proto-version+ min-version (cffi:null-pointer))))
+    (when cipher-list
+      (with-openssl-call ("SSL_CTX_set_cipher_list"
+                          :fail (lambda (ret)
+                                  (declare (ignore ret))
+                                  (%tls-defaults-fail (format nil "cipher list ~s" cipher-list))))
+        (%ssl-ctx-set-cipher-list ctx cipher-list)))
     (when groups
       (cffi:with-foreign-string (s groups)
-        (unless (= 1 (%ssl-ctx-ctrl ctx +ssl-ctrl-set-groups-list+ 0 s))
-          (%tls-defaults-fail (format nil "groups ~s" groups)))))
+        (with-openssl-call ("SSL_CTX_set1_groups_list"
+                            :fail (lambda (ret)
+                                    (declare (ignore ret))
+                                    (%tls-defaults-fail (format nil "groups ~s" groups))))
+          (%ssl-ctx-ctrl ctx +ssl-ctrl-set-groups-list+ 0 s))))
     ctx))
 
 (defun ssl-version-name (ssl)

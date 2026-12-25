@@ -147,6 +147,12 @@ returned on SSL, with SSL_get_error's CODE, draining the error queue into it."
   (error 'ssl-io-error :operation operation :ret ret :code code
                        :queue (ssl-error-queue)))
 
+(defun %openssl-call-failed (operation ret)
+  "Signal SSL-IO-ERROR for OPERATION, a call with no SSL_get_error code, that
+returned RET (WITH-OPENSSL-CALL)."
+  (error 'ssl-io-error :operation operation :ret ret :code +ssl-error-ssl+
+                       :queue (ssl-error-queue)))
+
 ;;; SSL calls. None of them locks: OpenSSL allows one thread at a time in an
 ;;; SSL object, and serializing the calls is the caller's job.
 

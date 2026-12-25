@@ -575,15 +575,17 @@ of an out pointer → OSStatus), then release the array. Nothing on failure."
   "SSL_CTX_load_verify_locations: add the CA file PATH, a native namestring (with
 DIRECTORY, a hashed CA directory), to CTX's trust store. Signals
 SYSTEM-CERT-STORE-ERROR when OpenSSL rejects it."
-  (%err-clear-error)
   (cffi:with-foreign-string (p path)
-    (unless (= 1 (if directory
-                     (%ssl-ctx-load-verify-locations ctx (cffi:null-pointer) p)
-                     (%ssl-ctx-load-verify-locations ctx p (cffi:null-pointer))))
-      (%err-clear-error)
-      (error 'system-cert-store-error
-             :message (format nil "OpenSSL rejected the CA ~:[file~;directory~] ~a"
-                              directory path)))))
+    (with-openssl-call ("SSL_CTX_load_verify_locations"
+                        :fail (lambda (ret)
+                                (declare (ignore ret))
+                                (%err-clear-error)
+                                (error 'system-cert-store-error
+                                       :message (format nil "OpenSSL rejected the CA ~:[file~;directory~] ~a"
+                                                        directory path))))
+      (if directory
+          (%ssl-ctx-load-verify-locations ctx (cffi:null-pointer) p)
+          (%ssl-ctx-load-verify-locations ctx p (cffi:null-pointer))))))
 
 (defun %apply-descriptor (ctx descriptor &key setenv)
   (let ((source (getf descriptor :source))

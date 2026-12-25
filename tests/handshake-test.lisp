@@ -243,6 +243,29 @@
              (ssl-free ssl)))
       (cl+ssl:ssl-ctx-free ctx))))
 
+;;; #79: WITH-OPENSSL-CALL, the clear / call / check / signal of each call.
+(deftest-parametrize with-openssl-call-signals-on-failure
+    ((rule value)
+     (:non-null (cffi:null-pointer))
+     (:one 0)
+     (:non-zero 0)
+     (:zero 1))
+  (let ((e (handler-case (progn (cl-stack-ssl::with-openssl-call ("Stub_call" :ok rule) value)
+                           nil)
+             (ssl-io-error (e) e))))
+    (ok e (format nil "~s with ~s signals SSL-IO-ERROR" rule value))
+    (ok (and e (equal "Stub_call" (ssl-io-error-operation e))) "names the operation")
+    (ok (and e (eql +ssl-error-ssl+ (ssl-io-error-code e))))))
+
+(deftest with-openssl-call-returns-the-value
+  (ok (eql 1 (cl-stack-ssl::with-openssl-call ("Stub_call") 1)) ":ONE by default")
+  (ok (eql 0 (cl-stack-ssl::with-openssl-call ("Stub_call" :ok :zero) 0)))
+  (ok (eq :failed (block call
+                    (cl-stack-ssl::with-openssl-call
+                        ("Stub_call" :fail (lambda (ret) (declare (ignore ret)) (return-from call :failed)))
+                      0)))
+      "FAIL runs instead of the signal"))
+
 (defun %read-octets (path)
   (with-open-file (in path :element-type '(unsigned-byte 8))
     (let ((octets (make-array (file-length in) :element-type '(unsigned-byte 8))))

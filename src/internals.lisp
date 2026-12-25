@@ -110,6 +110,31 @@ On ABCL look in each loaded overlay library record; elsewhere CFFI's default."
   (remove-if #'%overlay-foreign-symbol-pointer
              (mapcar #'car *overlay-foreign-functions*)))
 
+(defun %openssl-ok-p (ok ret)
+  "True when RET, the return of an OpenSSL call, is a success by OK: :NON-NULL,
+:ONE, :NON-ZERO, :ZERO, or a function of RET."
+  (case ok
+    (:non-null (not (cffi:null-pointer-p ret)))
+    (:one (eql 1 ret))
+    (:non-zero (not (eql 0 ret)))
+    (:zero (eql 0 ret))
+    (t (funcall ok ret))))
+
+(defmacro with-openssl-call ((operation &key (ok :one) fail) &body call)
+  "Clear this thread's OpenSSL error queue, run CALL, test its value with OK
+(:NON-NULL, :ONE, :NON-ZERO, :ZERO, or a function of the value). On failure
+call FAIL, a function, with the value; without FAIL signal SSL-IO-ERROR for
+OPERATION, the C name, with the drained queue (#79). → the value."
+  (let ((ret (gensym "RET")))
+    `(progn
+       (%err-clear-error)
+       (let ((,ret (progn ,@call)))
+         (unless (%openssl-ok-p ,ok ,ret)
+           ,(if fail
+                `(funcall ,fail ,ret)
+                `(%openssl-call-failed ,operation ,ret)))
+         ,ret))))
+
 (defcfun-overlay :crypto ("ERR_clear_error" %err-clear-error) :void)
 
 #+abcl

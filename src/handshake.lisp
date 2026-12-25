@@ -41,31 +41,22 @@
 (defcfun-overlay :crypto ("d2i_X509" %d2i-x509) :pointer
   (out :pointer) (in :pointer) (len :long))
 
-(defun %failed (operation &optional (ret 0))
-  "Signal SSL-IO-ERROR for OPERATION, a call with no SSL_get_error code."
-  (error 'ssl-io-error :operation operation :ret ret :code +ssl-error-ssl+
-                       :queue (ssl-error-queue)))
-
 ;;; The SSL object
 
 (defun ssl-new (context)
   "SSL_new: a new SSL* on CONTEXT, an SSL_CTX (CURRENT-GLOBAL-CONTEXT, or one
 from CL+SSL:MAKE-CONTEXT). SSL-FREE frees it. Signals SSL-IO-ERROR when
 OpenSSL makes none."
-  (%err-clear-error)
-  (let ((ssl (%ssl-new context)))
-    (when (cffi:null-pointer-p ssl)
-      (%failed "SSL_new"))
-    ssl))
+  (with-openssl-call ("SSL_new" :ok :non-null)
+    (%ssl-new context)))
 
 (defun ssl-set-fd (ssl fd)
   "SSL_set_fd: SSL reads and writes the socket descriptor FD (an integer)
 through a socket BIO. FD keeps its blocking mode: on a non-blocking one the
 SSL calls answer WANT_READ / WANT_WRITE. The descriptor stays the caller's:
 SSL-FREE does not close it. → T."
-  (%err-clear-error)
-  (when (zerop (%ssl-set-fd ssl fd))
-    (%failed "SSL_set_fd"))
+  (with-openssl-call ("SSL_set_fd" :ok :non-zero)
+    (%ssl-set-fd ssl fd))
   t)
 
 (defun ssl-set-bio (ssl rbio wbio)
@@ -95,11 +86,9 @@ thread's error queue is cleared first, as SSL_get_error needs."
 
 (defun ssl-set-hostname (ssl hostname)
   "Send HOSTNAME, a string, as the server name (SNI) in SSL's ClientHello. → T."
-  (%err-clear-error)
   (cffi:with-foreign-string (name hostname)
-    (when (zerop (%ssl-ctrl ssl +ssl-ctrl-set-tlsext-hostname+
-                            +tlsext-nametype-host-name+ name))
-      (%failed "SSL_set_tlsext_host_name")))
+    (with-openssl-call ("SSL_set_tlsext_host_name" :ok :non-zero)
+      (%ssl-ctrl ssl +ssl-ctrl-set-tlsext-hostname+ +tlsext-nametype-host-name+ name)))
   t)
 
 (defun %alpn-wire (protocols)
@@ -123,8 +112,8 @@ wanted first, by ALPN (RFC 7301) in SSL's ClientHello. NIL offers none. → T."
         (dotimes (i n)
           (setf (cffi:mem-aref buf :unsigned-char i) (aref wire i)))
         ;; 0 is success here, unlike most of libssl
-        (unless (zerop (%ssl-set-alpn-protos ssl buf n))
-          (%failed "SSL_set_alpn_protos")))))
+        (with-openssl-call ("SSL_set_alpn_protos" :ok :zero)
+          (%ssl-set-alpn-protos ssl buf n)))))
   t)
 
 (defun ssl-selected-alpn-protocol (ssl)
@@ -145,11 +134,8 @@ selected none. Call it after the handshake."
   "A new, empty memory BIO (BIO_s_mem). Reading an empty one asks to retry,
 so an SSL call on it answers WANT_READ, not end of file. SSL-SET-BIO takes it
 over; one that never went to an SSL* is freed with BIO-FREE."
-  (%err-clear-error)
-  (let ((bio (%bio-new (%bio-s-mem))))
-    (when (cffi:null-pointer-p bio)
-      (%failed "BIO_new"))
-    bio))
+  (with-openssl-call ("BIO_new" :ok :non-null)
+    (%bio-new (%bio-s-mem))))
 
 (defun bio-free (bio)
   "BIO_free, for a BIO no SSL* owns."
