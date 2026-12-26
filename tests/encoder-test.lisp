@@ -43,11 +43,14 @@ queue's first code. The context keeps the OUTPUT-TYPE and STRUCTURE pointers
 (deftest-parametrize encoder-writes-pkcs8
     ((type output-type)
      ("ED25519" "DER") ("ED25519" "PEM") ("ML-DSA-65" "DER") ("ML-KEM-768" "PEM"))
-  (%call-with-key type
-                  (lambda (pkey)
-                    (multiple-value-bind (ret bytes) (%encode pkey output-type "PrivateKeyInfo")
-                      (ok (= 1 ret))
-                      (ok (plusp bytes))))))
+  (if (and (member type '("ML-DSA-65" "ML-KEM-768") :test #'string=)
+           (not (%openssl-at-least-p #x30500000)))
+      (rove:skip (format nil "~A requires OpenSSL 3.5 or later" type))
+      (%call-with-key type
+                      (lambda (pkey)
+                        (multiple-value-bind (ret bytes) (%encode pkey output-type "PrivateKeyInfo")
+                          (ok (= 1 ret))
+                          (ok (plusp bytes)))))))
 
 (deftest encoder-unknown-structure-fails-silently
   (%call-with-key "ED25519"

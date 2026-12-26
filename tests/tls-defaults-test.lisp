@@ -12,11 +12,16 @@
           :cipher (ssl-cipher-name ssl)
           :group (ssl-group-name ssl))))
 
-(defun %group-matches-p (client expected)
-  ;; OpenSSL before 3.2 cannot report the group. Require NIL in that case.
-  (if (cl-stack-ssl::%overlay-foreign-symbol-pointer "SSL_get0_group_name")
-      (string-equal expected (getf client :group))
-      (null (getf client :group))))
+(defun %openssl-at-least-p (version)
+  "Check the loaded library, which may be the system OpenSSL in a checkout."
+  (>= (%foreign-funcall-overlay "OpenSSL_version_num" :unsigned-long) version))
+
+(defun %group-matches-p (client &optional expected)
+  (let ((group (getf client :group)))
+    (cond ((not (%openssl-at-least-p #x30200000)) (null group))
+          (expected (string-equal expected group))
+          ((%openssl-at-least-p #x30500000) (equal "X25519MLKEM768" group))
+          (t (string-equal "X25519" group)))))
 
 (defun %legacy-suite-p (name)
   "A TLS 1.2 suite without ECDHE or without an AEAD."
@@ -50,10 +55,10 @@ process default."
     (ok (member "ECDHE-ECDSA-CHACHA20-POLY1305" names :test #'string=))
     (ok (notany #'%legacy-suite-p names) "no RSA key exchange, no CBC suites")))
 
-(deftest loopback-negotiates-hybrid-pq-group
+(deftest loopback-negotiates-default-group
   (let ((client (%call-with-tls-pair (lambda (tls) (%negotiated tls)) #'%negotiated)))
     (ok (equal "TLSv1.3" (getf client :version)))
-    (ok (%group-matches-p client "X25519MLKEM768") "hybrid group when reported")
+    (ok (%group-matches-p client) "default group for this OpenSSL release")
     (ok (equal "TLS_AES_256_GCM_SHA384" (getf client :cipher)))))
 
 (deftest loopback-tls-1.2-is-ecdhe-aead
