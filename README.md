@@ -290,6 +290,16 @@ before loading or `CL_STACK_SSL_NO_TLS_DEFAULTS=1`. Contexts of your own:
   …)
 ```
 
+A server's context (3.5.9.30), with the same defaults and, when it asks for client
+certificates, a session id context, so a client can resume its session:
+
+```lisp
+(cl-stack-ssl:make-tls-server-context :certificate "server.crt" :key "server.key"
+                                      :client-ca "clients.crt"      ; optional
+                                      :client-verify :optional)     ; default :required with a CA
+;; → SSL_CTX; free it with cl+ssl:ssl-ctx-free. A bad or missing file: TLS-ERROR.
+```
+
 What a connection got (`ssl` from `ssl-stream-handle`):
 
 ```lisp
