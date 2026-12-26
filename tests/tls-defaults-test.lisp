@@ -12,6 +12,12 @@
           :cipher (ssl-cipher-name ssl)
           :group (ssl-group-name ssl))))
 
+(defun %group-matches-p (client expected)
+  ;; OpenSSL before 3.2 cannot report the group. Require NIL in that case.
+  (if (cl-stack-ssl::%overlay-foreign-symbol-pointer "SSL_get0_group_name")
+      (string-equal expected (getf client :group))
+      (null (getf client :group))))
+
 (defun %legacy-suite-p (name)
   "A TLS 1.2 suite without ECDHE or without an AEAD."
   (and (not (eql 0 (search "TLS_" name)))
@@ -47,7 +53,7 @@ process default."
 (deftest loopback-negotiates-hybrid-pq-group
   (let ((client (%call-with-tls-pair (lambda (tls) (%negotiated tls)) #'%negotiated)))
     (ok (equal "TLSv1.3" (getf client :version)))
-    (ok (equal "X25519MLKEM768" (getf client :group)) "hybrid ML-KEM key share first")
+    (ok (%group-matches-p client "X25519MLKEM768") "hybrid group when reported")
     (ok (equal "TLS_AES_256_GCM_SHA384" (getf client :cipher)))))
 
 (deftest loopback-tls-1.2-is-ecdhe-aead
@@ -58,7 +64,7 @@ process default."
       (let ((client (%call-with-tls-pair (lambda (tls) (%negotiated tls)) #'%negotiated)))
         (ok (equal "TLSv1.2" (getf client :version)))
         (ok (equal "ECDHE-RSA-AES256-GCM-SHA384" (getf client :cipher)))
-        (ok (string-equal "X25519" (getf client :group)))))))
+        (ok (%group-matches-p client "X25519"))))))
 
 (deftest loopback-refuses-legacy-suites
   ;; A client offering only static-RSA CBC: the server has nothing in common.
@@ -77,7 +83,7 @@ process default."
       (ok (= +tls1-2-version+ (ssl-ctx-min-proto-version ctx)))
       (apply-tls-defaults :context ctx :groups "X25519:secp384r1")
       (let ((client (%call-with-tls-pair (lambda (tls) (%negotiated tls)) #'%negotiated)))
-        (ok (string-equal "X25519" (getf client :group)) ":groups sets the key shares"))
+        (ok (%group-matches-p client "X25519") ":groups sets the key shares"))
       (ok (signals (apply-tls-defaults :context ctx :groups "no-such-group")
                    'tls-defaults-error)))))
 

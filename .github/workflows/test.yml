@@ -18,6 +18,3 @@ jobs:
       packages: read
     with:
       system: cl-stack-ssl
-      # Linux on the VM: the OpenSSL in the ci-base image has no
-      # SSL_get0_group_name (OpenSSL 3.2).
-      ci-image: ""

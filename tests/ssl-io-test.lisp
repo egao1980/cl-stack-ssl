@@ -109,6 +109,17 @@ here. → CLIENT-FN's value and SERVER-FN's (or the condition it signalled)."
     (ok e "the check fails")
     (ok (and e (search "foreign function NO_such_function" (princ-to-string e))) "and names it")))
 
+(deftest optional-overlay-function
+  (let ((cl-stack-ssl::*overlay-foreign-functions*
+          (append cl-stack-ssl::*overlay-foreign-functions*
+                  '(("NO_such_optional_function" :ssl :optional)))))
+    (ok (equal '(:ssl :optional)
+               (cdr (assoc "SSL_get0_group_name" cl-stack-ssl::*overlay-foreign-functions*
+                           :test #'string=))))
+    (ok (check-ssl-io-surface) "a missing optional function does not prevent loading")
+    (push '("NO_such_required_function" . :ssl) cl-stack-ssl::*overlay-foreign-functions*)
+    (ok (equal '("NO_such_required_function") (cl-stack-ssl::%missing-overlay-functions)))))
+
 (deftest src-names-no-cl+ssl-internal
   "#59: cl+ssl internals are looked up through the checked list, never read as
 cl+ssl::name, so a renamed one cannot fail at read time or, for a SETF, make a
