@@ -76,10 +76,10 @@
  (:system "trivial-gray-streams" :version "2.1" :index-digest
   "sha256:3e24b9712a66f2325b95c553d2da0e975a3646751bb061076e1b3248e22a3534"
   :registry "https://ghcr.io")
- (:system "usocket" :version "0.9.0.4" :index-digest
-  "sha256:73c4ba31ce48adcf28554cc5e70371f5291f91c2967f148d5b87e1577e251b48"
+ (:system "usocket" :version "0.9.0.6" :index-digest
+  "sha256:3aae95e1e2e13611857fbe3d5722a236979d43811d81f135822f8f3e6328c192"
   :registry "https://ghcr.io"))
 ;;; the project files this lock was resolved from
 (:inputs
  (("cl-stack-ssl.asd"
-   "sha256:1c5e51eb48f5f4da6d29b2163ccf47134981e30c95124c1b6861ae0c111a3f9e")))
+   "sha256:591f1c22bfee28775457f20ba89d39290478c3d842608d796188f67c89e86dea")))

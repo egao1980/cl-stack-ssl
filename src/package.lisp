@@ -88,4 +88,5 @@
            #:tls-handshake-error
            #:certificate-names-host-p
            #:call-with-ssl-stream-io
-           #:with-ssl-stream-io))
+           #:with-ssl-stream-io
+           #:make-tls-server-context))

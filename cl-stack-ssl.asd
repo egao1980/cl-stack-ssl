@@ -1,5 +1,5 @@
 (defsystem "cl-stack-ssl"
-  :version "3.5.9.29"
+  :version "3.5.9.30"
   :description "OpenSSL native overlays for cl-stack; depends on stock cl+ssl"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -17,6 +17,7 @@
                (:file "handshake")
                (:file "tls-defaults")
                (:file "client-stream")
+               (:file "server-context")
                (:file "setup"))
   :in-order-to ((test-op (test-op "cl-stack-ssl/tests")))
   :properties
@@ -75,7 +76,8 @@
                (:file "encoder-test")
                (:file "reload-test")
                (:file "lisp-bio-test")
-               (:file "client-stream-test"))
+               (:file "client-stream-test")
+               (:file "server-context-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))
