@@ -71,7 +71,7 @@ SSL-ERROR-CODE-OF (keyword → code) from the one table (#82)."
 (defun check-ssl-io-surface ()
   "Signal an error naming what is missing unless every cl+ssl internal this
 system uses (*CL+SSL-INTERNALS*: the SSL-STREAM-HANDLE accessor, the global
-context variables, the condition types) and every OpenSSL function it binds
+context variables, the condition types) and every required OpenSSL function it binds
 (*OVERLAY-FOREIGN-FUNCTIONS*) are present. Runs when cl-stack-ssl loads,
 after its last file. → T."
   (let ((missing (append (%missing-cl+ssl-internals)

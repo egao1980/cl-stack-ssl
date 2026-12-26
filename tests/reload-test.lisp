@@ -27,8 +27,8 @@ system's)."
            (let ((client (%call-with-tls-pair #'%negotiated #'%negotiated)))
              (ok (equal "TLSv1.3" (getf client :version))
                  (format nil "a handshake after reload: ~s" client))
-             (ok (equal "X25519MLKEM768" (getf client :group))
-                 "OpenSSL 3.5's hybrid key share: libssl is OpenSSL, not LibreSSL")))
+             (ok (%group-matches-p client)
+                 "default group for the loaded OpenSSL after reload")))
       (restore-ssl-state))))
 
 ;;; #74: on ABCL dexador loads cl+ssl before cl-stack-ssl, and cl+ssl's own

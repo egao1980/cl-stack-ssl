@@ -45,7 +45,7 @@ APPLY-TLS-DEFAULTS to cl+ssl's global SSL_CTX.")
 (defcfun-overlay :ssl ("SSL_CIPHER_get_name" %ssl-cipher-get-name) :string (cipher :pointer))
 (defcfun-overlay :ssl ("SSL_get_current_cipher" %ssl-get-current-cipher) :pointer (ssl :pointer))
 (defcfun-overlay :ssl ("SSL_get_version" %ssl-get-version) :string (ssl :pointer))
-(defcfun-overlay :ssl ("SSL_get0_group_name" %ssl-get0-group-name) :pointer (ssl :pointer))
+(defcfun-overlay (:ssl :optional) ("SSL_get0_group_name" %ssl-get0-group-name) :pointer (ssl :pointer))
 
 (defun %tls-defaults-fail (what)
   (error 'tls-defaults-error
@@ -108,9 +108,11 @@ TLS-DEFAULTS-ERROR when OpenSSL rejects a value."
     (unless (cffi:null-pointer-p c) (%ssl-cipher-get-name c))))
 
 (defun ssl-group-name (ssl)
-  "Key-exchange group of a connected SSL*, e.g. \"X25519MLKEM768\"; NIL if none."
-  (let ((p (%ssl-get0-group-name ssl)))
-    (unless (cffi:null-pointer-p p) (cffi:foreign-string-to-lisp p))))
+  "Key-exchange group of a connected SSL*, or NIL if absent or unavailable
+on this OpenSSL (SSL_get0_group_name was added in 3.2)."
+  (when (%overlay-foreign-symbol-pointer "SSL_get0_group_name")
+    (let ((p (%ssl-get0-group-name ssl)))
+      (unless (cffi:null-pointer-p p) (cffi:foreign-string-to-lisp p)))))
 
 (defun current-global-context ()
   "The SSL_CTX cl+ssl uses in this thread now: the one CL+SSL:WITH-GLOBAL-CONTEXT
