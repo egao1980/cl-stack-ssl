@@ -162,8 +162,9 @@ returned RET (WITH-OPENSSL-CALL)."
 
 (deftype octets () '(simple-array (unsigned-byte 8) (*)))
 
-(defun %io (fn ssl buffer start end &key (clear-errors t))
-  "Call FN on SSL and a pointer to BUFFER[START,END) and its length.
+(defun %io (direction fn ssl buffer start end &key (clear-errors t))
+  "Call FN on SSL and a pointer to BUFFER[START,END) and its length. DIRECTION
+:IN: FN reads the range, :OUT: FN writes it and returns the count.
 CLEAR-ERRORS: empty the thread's error queue first, as SSL_get_error needs
 for an SSL call; NIL for a BIO call, which must keep the queue an earlier
 SSL call left (#54)."
@@ -173,20 +174,20 @@ SSL call left (#54)."
             "~a..~a is not a range of a ~a-octet buffer" start end (length buffer))
     (when clear-errors
       (%err-clear-error))
-    (cffi:with-pointer-to-vector-data (ptr buffer)
-      (funcall fn ssl (cffi:inc-pointer ptr start) (- end start)))))
+    (%call-with-octets-range (lambda (pointer size) (funcall fn ssl pointer size))
+                             buffer start end direction)))
 
 (defun ssl-read (ssl buffer &key (start 0) end)
   "SSL_read into BUFFER[START,END), an (unsigned-byte 8) simple vector, on SSL
 (an SSL*, see SSL-STREAM-HANDLE). → SSL_read's return: a positive count, or
 <= 0, which SSL-GET-ERROR explains. Never waits on a non-blocking descriptor."
-  (%io #'%ssl-read ssl buffer start end))
+  (%io :out #'%ssl-read ssl buffer start end))
 
 (defun ssl-write (ssl buffer &key (start 0) end)
   "SSL_write of BUFFER[START,END), an (unsigned-byte 8) simple vector, on SSL.
 → SSL_write's return: a positive count, or <= 0, which SSL-GET-ERROR explains.
 With +SSL-MODE-ENABLE-PARTIAL-WRITE+ set the count may be less than asked."
-  (%io #'%ssl-write ssl buffer start end))
+  (%io :in #'%ssl-write ssl buffer start end))
 
 (defun ssl-get-error (ssl ret)
   "SSL_get_error for RET, the return of the last SSL call on SSL in this

@@ -152,12 +152,21 @@ OPERATION, the C name, with the drained queue (#79). → the value."
 
 ;;; Octets between Lisp and foreign memory (#78): one copy path.
 
+#+abcl
+(defun %foreign-view (pointer count)
+  "A (simple-array (unsigned-byte 8) (*)) that shares the COUNT octets at the
+foreign POINTER: REPLACE between it and another octet vector is one memory copy
+(#97). Valid as long as the foreign memory."
+  (make-array count :element-type '(unsigned-byte 8)
+                    :nio-buffer (java:jcall "getByteBuffer" pointer 0 count)))
+
 (defun %foreign-octets (pointer count)
   "COUNT octets at the foreign POINTER as a fresh (simple-array (unsigned-byte
 8) (*))."
   (let ((out (make-array count :element-type '(unsigned-byte 8))))
-    (dotimes (i count out)
-      (setf (aref out i) (cffi:mem-aref pointer :uint8 i)))))
+    #+abcl (replace out (%foreign-view pointer count))
+    #-abcl (dotimes (i count out)
+             (setf (aref out i) (cffi:mem-aref pointer :uint8 i)))))
 
 (defun %simple-octets (octets)
   "OCTETS, a vector of octets, as a (simple-array (unsigned-byte 8) (*)): itself
@@ -176,6 +185,30 @@ Writes through POINTER land in that vector."
        (declare (ignorable ,size))
        (cffi:with-pointer-to-vector-data (,pointer ,v)
          ,@body))))
+
+(defun %call-with-octets-range (function octets start end direction)
+  "FUNCTION's value, called with a foreign pointer to OCTETS[START,END) and the
+length of that range. DIRECTION :IN: it reads the octets. :OUT: it writes octets
+from the pointer on and returns their count, or a value below 1 for none.
+
+ABCL has no pointer to a vector's data: the octets are copied, that range only
+and in that direction only. CFFI's WITH-POINTER-TO-VECTOR-DATA copies the whole
+vector there and back, octet by octet (#97)."
+  (declare (type (simple-array (unsigned-byte 8) (*)) octets)
+           (type (member :in :out) direction)
+           (ignorable direction))
+  (let ((size (- end start)))
+    #-abcl
+    (cffi:with-pointer-to-vector-data (pointer octets)
+      (funcall function (cffi:inc-pointer pointer start) size))
+    #+abcl
+    (cffi:with-foreign-pointer (pointer (max size 1))
+      (when (eq direction :in)
+        (replace (%foreign-view pointer size) octets :start2 start :end2 end))
+      (let ((count (funcall function pointer size)))
+        (when (and (eq direction :out) (plusp count))
+          (replace octets (%foreign-view pointer count) :start1 start))
+        count))))
 
 (defcfun-overlay :crypto ("ERR_clear_error" %err-clear-error) :void)
 

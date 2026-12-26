@@ -355,6 +355,26 @@ Evaluated at run time so this file compiles before the macro exists."
                          (make-array 4 :element-type '(unsigned-byte 8))
                          :start 3 :end 9))))
 
+;;; #97: ABCL copies the octets of a call, that range and direction only.
+(deftest io-moves-its-range-only
+  (let ((bio (make-memory-bio))
+        (out (make-array 40000 :element-type '(unsigned-byte 8)))
+        (in (make-array 40010 :element-type '(unsigned-byte 8) :initial-element 9)))
+    (dotimes (i (length out)) (setf (aref out i) (mod (* i 7) 256)))
+    (unwind-protect
+         (let ((before (copy-seq out)))
+           (ok (eql 39000 (bio-write bio out :start 500 :end 39500)))
+           (ok (equalp before out) "a write leaves its buffer alone")
+           (ok (eql 39000 (bio-read bio in :start 5)) "asked for more than the BIO holds")
+           (ok (null (mismatch in out :start1 5 :end1 39005 :start2 500 :end2 39500))
+               "the same octets, those above 127 included")
+           (ok (and (every (lambda (o) (= o 9)) (subseq in 0 5))
+                    (every (lambda (o) (= o 9)) (subseq in 39005)))
+               "the octets outside the count read are untouched")
+           (ok (minusp (bio-read bio in)) "an empty BIO asks for a retry")
+           (ok (eql 9 (aref in 0)) "and writes nothing"))
+      (bio-free bio))))
+
 ;;; Peer certificate (http-server-protocol#42): DER and whether it verified.
 
 (deftest peer-certificate-on-a-loopback-connection

@@ -112,6 +112,11 @@ inside its own stream methods. Since 3.5.9.28 wrap raw `ssl-read` /
 `ssl-write` / `ssl-shutdown` calls on a cl+ssl stream in `with-ssl-stream-io`
 (#69); it binds nothing on a descriptor BIO, so the same code runs on every
 Lisp. Staging `SSL_CERT_FILE` / `SSL_CERT_DIR` goes through libc because
+
+Since 3.5.9.31 `ssl-read` / `ssl-write` / `bio-read` / `bio-write` copy their
+range with one memory copy (64 KiB: 9 ms → 0.02 ms, #97); cl+ssl's own Lisp BIO
+still moves octets one at a time.
+
 `(setf uiop:getenv)` is not implemented on ABCL. A cl+ssl fasl compiled by an
 older cl-stack-ssl is detected at load and recompiled from source. Since
 3.5.9.24 a cl+ssl loaded before cl-stack-ssl (dexador does that) is moved to

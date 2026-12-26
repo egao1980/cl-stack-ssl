@@ -141,13 +141,13 @@ over; one that never went to an SSL* is freed with BIO-FREE."
   "BIO_read into BUFFER[START,END), an (unsigned-byte 8) simple vector.
 → the count read, or <= 0 when BIO holds nothing. Leaves the thread's error
 queue alone, so SSL-GET-ERROR after a flush still sees why SSL-CONNECT failed."
-  (%io #'%bio-read bio buffer start end :clear-errors nil))
+  (%io :out #'%bio-read bio buffer start end :clear-errors nil))
 
 (defun bio-write (bio buffer &key (start 0) end)
   "BIO_write of BUFFER[START,END), an (unsigned-byte 8) simple vector. A
 memory BIO takes all of it. → the count written. Leaves the thread's error
 queue alone, as BIO-READ does."
-  (%io #'%bio-write bio buffer start end :clear-errors nil))
+  (%io :in #'%bio-write bio buffer start end :clear-errors nil))
 
 (defun bio-pending (bio)
   "BIO_ctrl_pending: the octets BIO holds for reading."
