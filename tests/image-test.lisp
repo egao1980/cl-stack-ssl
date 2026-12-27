@@ -81,7 +81,9 @@ package's symbols would not be the ones meant."
                "--load" (uiop:native-namestring script))
   #+ccl (list (first (uiop:raw-command-line-arguments))
               "--no-init" "--batch" "--load" (uiop:native-namestring script))
-  #-(or sbcl ccl) (progn script nil))
+  #+miser (list (uiop:native-namestring (miser-sys:executable-pathname))
+                "--" (uiop:native-namestring script))
+  #-(or sbcl ccl miser) (progn script nil))
 
 (defun %run-saved-image (script-text-fn)
   "Write the child's script (SCRIPT-TEXT-FN of the executable path), run it to
@@ -114,8 +116,8 @@ run-error-output). Deletes the executable."
         (uiop:delete-file-if-exists exe)))))
 
 (deftest saved-image-makes-ssl-objects
-  #-(or sbcl ccl) (skip "the saved-image test starts its child with SBCL or CCL")
-  #+(or sbcl ccl)
+  #-(or sbcl ccl miser) (skip "the saved-image test starts its child with SBCL, CCL or Miser")
+  #+(or sbcl ccl miser)
   (multiple-value-bind (saved log run run-err) (%run-saved-image #'%saved-image-script)
     (ok saved (format nil "the child saved an executable (~a)" log))
     (when saved
@@ -150,8 +152,8 @@ entry point prints whether a trust store was installed."
             registry (uiop:native-namestring exe))))
 
 (deftest saved-image-starts-without-libcrypto
-  #-(or sbcl ccl) (skip "the saved-image test starts its child with SBCL or CCL")
-  #+(or sbcl ccl)
+  #-(or sbcl ccl miser) (skip "the saved-image test starts its child with SBCL, CCL or Miser")
+  #+(or sbcl ccl miser)
   (if (and (member :ccl *features*) (null (cl-stack-ssl/paths:overlay-libraries)))
       ;; #57: CCL with a system OpenSSL (Homebrew's is OpenSSL 4, not a
       ;; supported target) segfaults closing libssl + libcrypto before the dump.
