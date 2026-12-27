@@ -79,6 +79,24 @@ error in either step is a warning: SBCL exits on an init-hook error."
         (error (c)
           (warn "cl-stack-ssl: ~(~a~) failed when the image started: ~a" step c))))))
 
+#+miser
+(defun %reopen-libraries ()
+  "When a saved executable starts: open this system's libraries again, the
+overlay's first. Miser closes every library of a saved image, and a name
+looked up in no library in particular is found in the one opened first:
+Security.framework brings in the system LibreSSL (#100). Libraries the
+program closed before the save stay closed. One that does not open is a
+warning; TLS calls then signal, as their library is closed."
+  (dolist (name (append (and (cl-stack-ssl/paths:overlay-libraries-open-p)
+                             (cl-stack-ssl/paths:overlay-libraries))
+                        (loop for lib in (cffi:list-foreign-libraries :loaded-only t)
+                              for name = (cffi:foreign-library-name lib)
+                              when (eq (symbol-package name) (find-package '#:cl-stack-ssl))
+                                collect name)))
+    (handler-case (cffi:load-foreign-library name)
+      (error (c)
+        (warn "cl-stack-ssl: ~a did not open when the image started: ~a" name c)))))
+
 ;;; CCL reopens a saved image's libraries newest first, and a symbol binds to
 ;;; the first library loaded that has it. Security.framework, opened after
 ;;; libssl / libcrypto for the trust store, brings in the system LibreSSL, so
@@ -116,4 +134,6 @@ open libraries, so a saved image reopens them before anything else."
   (uiop:register-image-dump-hook 'forget-ssl-state)
   #+ccl (uiop:register-image-dump-hook 'cl-stack-ssl/paths:reopen-overlay-libraries)
   #+ccl (uiop:register-image-dump-hook '%openssl-libraries-first)
+  ;; Before the toplevel, so before the program opens any library
+  #+miser (pushnew '%reopen-libraries miser-sys:*init-hooks*)
   (uiop:register-image-restore-hook 'restore-ssl-state nil))

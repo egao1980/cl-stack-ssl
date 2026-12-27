@@ -117,6 +117,13 @@ Since 3.5.9.31 `ssl-read` / `ssl-write` / `bio-read` / `bio-write` copy their
 range with one memory copy (64 KiB: 9 ms → 0.02 ms, #97); cl+ssl's own Lisp BIO
 still moves octets one at a time.
 
+**Miser (since 3.5.9.32, #66, #100).** cl+ssl uses its Lisp BIO there too, so
+raw calls on a cl+ssl stream need `with-ssl-stream-io` as on ABCL; a
+descriptor for `ssl-set-fd` comes from `miser-socket:with-socket-descriptor`.
+Miser closes every foreign library of a saved executable: cl-stack-ssl opens
+its own again at start, the overlay's first. Other libraries are the
+program's to open (`cffi:reload-foreign-libraries`).
+
 `(setf uiop:getenv)` is not implemented on ABCL. A cl+ssl fasl compiled by an
 older cl-stack-ssl is detected at load and recompiled from source. Since
 3.5.9.24 a cl+ssl loaded before cl-stack-ssl (dexador does that) is moved to
