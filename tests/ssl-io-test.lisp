@@ -132,8 +132,8 @@ new variable."
           (file-namestring file)))))
 
 (deftest ssl-io-on-a-loopback-connection
-  #+abcl (skip "ABCL uses cl+ssl's Lisp BIO, whose callbacks need cl+ssl's bound stream; memory-bios-carry-a-handshake covers the raw SSL I/O surface")
-  #-abcl
+  #+(or abcl miser) (skip "cl+ssl uses its Lisp BIO on this Lisp, whose callbacks need cl+ssl's bound stream; ssl-stream-io-on-a-loopback-connection covers the raw SSL I/O surface")
+  #-(or abcl miser)
   (multiple-value-bind (client server)
       (%call-with-tls-pair
        ;; server: read "ping", answer "pong", then close (close_notify)

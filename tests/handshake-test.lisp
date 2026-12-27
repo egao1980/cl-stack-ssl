@@ -4,6 +4,13 @@
 ;;; driven here with no cl+ssl stream, against a cl+ssl server stream
 ;;; (%CALL-WITH-TLS-PAIR's server side, ssl-io-test.lisp).
 
+(defun %call-with-socket-fd (socket function)
+  "Call FUNCTION with the descriptor of the usocket SOCKET, usable during the
+   call. On Miser cl+ssl:stream-fd answers the stream itself (#66)."
+  #+miser (miser-socket:with-socket-descriptor (fd (usocket:socket socket))
+            (funcall function fd))
+  #-miser (funcall function (cl+ssl:stream-fd (usocket:socket-stream socket))))
+
 (defun %call-with-raw-client (context hostname alpn server-fn client-fn)
   "A cl+ssl server stream runs SERVER-FN in a thread. Here: an SSL* on
    CONTEXT over the socket's descriptor, SNI HOSTNAME, ALPN offer ALPN, its
@@ -34,19 +41,22 @@
                                               :element-type '(unsigned-byte 8)))
                 (value
                   (unwind-protect
-                       (let ((ssl (ssl-new context)))
-                         (unwind-protect
-                              (progn
-                                (ssl-set-fd ssl (cl+ssl:stream-fd (usocket:socket-stream conn)))
-                                (when hostname (ssl-set-hostname ssl hostname))
-                                (when alpn (ssl-set-alpn-protocols ssl alpn))
-                                (ssl-set-connect-state ssl)
-                                (multiple-value-bind (ret err) (%retrying ssl (lambda () (ssl-connect ssl)))
-                                  (unless (eql ret 1)
-                                    (error "handshake: ~a ~a~{~%  ~a~}" ret err (ssl-error-queue))))
-                                (funcall client-fn ssl))
-                           (ssl-shutdown ssl)
-                           (ssl-free ssl)))
+                       (%call-with-socket-fd
+                        conn
+                        (lambda (fd)
+                          (let ((ssl (ssl-new context)))
+                            (unwind-protect
+                                 (progn
+                                   (ssl-set-fd ssl fd)
+                                   (when hostname (ssl-set-hostname ssl hostname))
+                                   (when alpn (ssl-set-alpn-protocols ssl alpn))
+                                   (ssl-set-connect-state ssl)
+                                   (multiple-value-bind (ret err) (%retrying ssl (lambda () (ssl-connect ssl)))
+                                     (unless (eql ret 1)
+                                       (error "handshake: ~a ~a~{~%  ~a~}" ret err (ssl-error-queue))))
+                                   (funcall client-fn ssl))
+                              (ssl-shutdown ssl)
+                              (ssl-free ssl)))))
                     (ignore-errors (usocket:socket-close conn)))))
            (bt2:join-thread server)
            (values value server-result))
